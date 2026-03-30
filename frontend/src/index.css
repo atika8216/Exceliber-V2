@@ -1,0 +1,87 @@
+@import "tailwindcss";
+
+:root {
+  --color-primary: #000000;
+  --color-indigo: #6366F1;
+  --color-indigo-deep: #201cb4;
+  --color-indigo-dim: #494bd6;
+
+  --color-surface: #fcf8f9;
+  --color-surface-dim: #dcd9da;
+  --color-surface-lowest: #ffffff;
+  --color-surface-low: #f6f3f4;
+  --color-surface-container: #f0edee;
+  --color-surface-high: #ebe7e8;
+  --color-surface-highest: #e5e2e3;
+
+  --color-on-surface: #1c1b1c;
+  --color-on-surface-variant: #474747;
+  --color-outline: #777777;
+  --color-outline-variant: #c6c6c6;
+
+  --color-sidebar: #0A0A0B;
+  --color-sidebar-hover: #1a1a1b;
+
+  --color-success: #10b981;
+  --color-warning: #f59e0b;
+  --color-danger: #ba1a1a;
+  --color-error-container: #ffdad6;
+
+  --shadow-modal: 0 20px 50px rgba(0, 0, 0, 0.04);
+  --sidebar-width: 56px;
+}
+
+body {
+  margin: 0;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  background-color: var(--color-surface);
+  color: var(--color-on-surface);
+}
+
+@keyframes intelligenceTrace {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(200%); }
+}
+
+@keyframes toastSlideIn {
+  from { opacity: 0; transform: translateY(1rem); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pulseIndigo {
+  0%, 100% { opacity: 0.6; }
+  50% { opacity: 1; }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes suggestionApplied {
+  0% { background-color: rgba(16, 185, 129, 0.3); transform: scale(1.005); }
+  100% { background-color: rgba(16, 185, 129, 0.05); transform: scale(1); }
+}
+
+@keyframes suggestionUndone {
+  0% { background-color: rgba(186, 26, 26, 0.15); }
+  100% { background-color: transparent; }
+}
+
+@keyframes progressShimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.dark-scrollbar::-webkit-scrollbar {
+  width: 4px;
+}
+.dark-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.dark-scrollbar::-webkit-scrollbar-thumb {
+  background: var(--color-outline);
+  border-radius: 2px;
+}
