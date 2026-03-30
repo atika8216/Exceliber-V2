@@ -1,0 +1,43 @@
+[project]
+name = "exceliber"
+version = "0.1.0"
+description = "AI-Powered Excel Intelligence Platform"
+readme = "docs/PRODUCT_BRIEF.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "asyncpg>=0.29.0",
+    "aiohttp>=3.9.0",
+    "openai>=1.52.0",
+    "databricks-sdk>=0.30.0",
+    "pydantic>=2.0.0",
+    "python-multipart>=0.0.9",
+    "openpyxl>=3.1.0",
+    "Pillow>=10.0.0",
+    "pyarrow>=15.0.0",
+    "pandas>=2.2.0",
+    "gridgulp>=0.3.0",
+    "exstruct>=0.6.0",
+    "paramiko>=3.4.0",
+    "httpx>=0.27.0",
+    "tenacity>=9.1.4",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "ruff>=0.3.0",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
