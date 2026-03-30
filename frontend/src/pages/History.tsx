@@ -32,53 +32,76 @@ export default function History() {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-2xl font-bold text-slate-800">Job History</h2>
-        <p className="text-sm text-slate-500 mt-1">
+        <h2 className="text-2xl font-bold" style={{ color: 'var(--color-on-surface)' }}>
+          Job History
+        </h2>
+        <p className="text-sm mt-1" style={{ color: 'var(--color-outline)' }}>
           Track all your parsing, transformation, and export jobs.
         </p>
       </div>
 
       {loading ? (
         <div className="flex items-center justify-center py-12">
-          <Loader2 className="w-8 h-8 text-slate-400 animate-spin" />
+          <Loader2 className="w-8 h-8 animate-spin" style={{ color: 'var(--color-outline)' }} />
         </div>
       ) : jobs.length === 0 ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-12 text-center">
-          <Clock className="w-12 h-12 text-slate-300 mx-auto mb-4" />
-          <p className="text-slate-500">No jobs yet. Upload an Excel file to get started.</p>
+        <div
+          className="rounded-xl p-12 text-center"
+          style={{ backgroundColor: 'var(--color-surface-lowest)' }}
+        >
+          <Clock className="w-12 h-12 mx-auto mb-4" style={{ color: 'var(--color-outline-variant)' }} />
+          <p style={{ color: 'var(--color-outline)' }}>No jobs yet. Upload an Excel file to get started.</p>
         </div>
       ) : (
-        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <div className="rounded-xl overflow-hidden" style={{ backgroundColor: 'var(--color-surface-lowest)' }}>
           <table className="w-full text-sm">
-            <thead className="bg-slate-50">
+            <thead style={{ backgroundColor: 'var(--color-surface-container)' }}>
               <tr>
-                <th className="px-4 py-3 text-left font-medium text-slate-600">File</th>
-                <th className="px-4 py-3 text-left font-medium text-slate-600">Mode</th>
-                <th className="px-4 py-3 text-left font-medium text-slate-600">Status</th>
-                <th className="px-4 py-3 text-left font-medium text-slate-600">Sheets</th>
-                <th className="px-4 py-3 text-left font-medium text-slate-600">Created</th>
+                <th className="px-4 py-3 text-left font-medium" style={{ color: 'var(--color-on-surface-variant)' }}>
+                  File
+                </th>
+                <th className="px-4 py-3 text-left font-medium" style={{ color: 'var(--color-on-surface-variant)' }}>
+                  Mode
+                </th>
+                <th className="px-4 py-3 text-left font-medium" style={{ color: 'var(--color-on-surface-variant)' }}>
+                  Status
+                </th>
+                <th className="px-4 py-3 text-left font-medium" style={{ color: 'var(--color-on-surface-variant)' }}>
+                  Sheets
+                </th>
+                <th className="px-4 py-3 text-left font-medium" style={{ color: 'var(--color-on-surface-variant)' }}>
+                  Created
+                </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {jobs.map((job: any) => (
-                <tr key={job.id} className="hover:bg-slate-50">
+            <tbody>
+              {jobs.map((job: any, index: number) => (
+                <tr
+                  key={job.id}
+                  className="transition-colors hover:bg-[var(--color-surface-container)]"
+                  style={
+                    index > 0 ? { borderTop: '1px solid var(--color-outline-variant)' } : undefined
+                  }
+                >
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
-                      <FileSpreadsheet className="w-4 h-4 text-slate-400" />
-                      <span className="font-medium text-slate-700">{job.filename}</span>
+                      <FileSpreadsheet className="w-4 h-4" style={{ color: 'var(--color-outline)' }} />
+                      <span className="font-medium" style={{ color: 'var(--color-on-surface)' }}>
+                        {job.filename}
+                      </span>
                     </div>
                   </td>
-                  <td className="px-4 py-3 text-slate-500">{job.mode}</td>
+                  <td className="px-4 py-3" style={{ color: 'var(--color-outline)' }}>{job.mode}</td>
                   <td className="px-4 py-3">
                     <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium ${statusColor(job.status)}`}>
                       {statusIcon(job.status)}
                       {job.status}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-slate-500">
+                  <td className="px-4 py-3" style={{ color: 'var(--color-outline)' }}>
                     {job.sheets?.length || 0}
                   </td>
-                  <td className="px-4 py-3 text-slate-500 text-xs">
+                  <td className="px-4 py-3 text-xs" style={{ color: 'var(--color-outline)' }}>
                     {new Date(job.created_at).toLocaleString()}
                   </td>
                 </tr>

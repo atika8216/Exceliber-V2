@@ -69,23 +69,35 @@ export default function CodeEditor({
 
   return (
     <div className="space-y-0">
-      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      <div className="rounded-xl overflow-hidden" style={{ backgroundColor: 'var(--color-surface-lowest)' }}>
         <style>{`
-          .code-editor-line-error { background-color: rgb(254 226 226) !important; }
+          .code-editor-line-error { background-color: var(--color-error-container) !important; }
         `}</style>
-        <div className="flex items-center justify-between px-4 py-2.5 bg-slate-50 border-b border-slate-200">
+        <div
+          className="flex items-center justify-between px-4 py-2.5"
+          style={{
+            backgroundColor: 'var(--color-surface-container)',
+            borderBottom: '1px solid var(--color-outline-variant)',
+          }}
+        >
           <div className="flex items-center gap-2">
             <div className="w-3 h-3 rounded-full bg-red-400" />
             <div className="w-3 h-3 rounded-full bg-amber-400" />
             <div className="w-3 h-3 rounded-full bg-emerald-400" />
-            <span className="ml-2 text-xs font-medium text-slate-500">transform.py</span>
+            <span className="ml-2 text-xs font-medium" style={{ color: 'var(--color-outline)' }}>
+              transform.py
+            </span>
           </div>
           <div className="flex items-center gap-2">
             {onExplain && (
               <button
                 onClick={onExplain}
                 disabled={isExplaining || isExecuting || !code.trim()}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg disabled:opacity-50 disabled:cursor-not-allowed transition-opacity hover:opacity-90"
+                style={{
+                  backgroundColor: 'var(--color-surface-high)',
+                  color: 'var(--color-on-surface)',
+                }}
               >
                 {isExplaining ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -130,26 +142,39 @@ export default function CodeEditor({
       </div>
 
       {showOutputPanel && (
-        <div className="mt-2 rounded-xl border border-slate-200 bg-slate-50 overflow-hidden">
-          <div className="px-4 py-2 border-b border-slate-200 bg-white">
-            <span className="text-xs font-medium text-slate-500">
+        <div
+          className="mt-2 rounded-xl overflow-hidden"
+          style={{ backgroundColor: 'var(--color-surface-container)' }}
+        >
+          <div
+            className="px-4 py-2"
+            style={{
+              backgroundColor: 'var(--color-surface-lowest)',
+              borderBottom: '1px solid var(--color-outline-variant)',
+            }}
+          >
+            <span className="text-xs font-medium" style={{ color: 'var(--color-outline)' }}>
               {hasExplanation ? 'Explanation' : executionError ? 'Error' : 'Output'}
             </span>
           </div>
           <div className="p-4 max-h-48 overflow-y-auto">
             {hasExplanation && (
-              <p className="text-sm text-slate-700 whitespace-pre-wrap">{explanation}</p>
+              <p className="text-sm whitespace-pre-wrap" style={{ color: 'var(--color-on-surface)' }}>
+                {explanation}
+              </p>
             )}
             {executionError && !hasExplanation && (
-              <pre className="text-xs text-red-600 whitespace-pre-wrap font-mono">{executionError}</pre>
+              <pre className="text-xs whitespace-pre-wrap font-mono" style={{ color: 'var(--color-danger)' }}>
+                {executionError}
+              </pre>
             )}
             {hasOutput && !hasExplanation && !executionError && (
-              <div className="text-sm text-slate-700">
+              <div className="text-sm" style={{ color: 'var(--color-on-surface)' }}>
                 {output.type === 'dataframe' && output.shape && (
                   <span>
                     Success: {output.shape[0]} rows × {output.shape[1]} columns
                     {output.columns && output.columns.length > 0 && (
-                      <span className="text-slate-500 ml-2">
+                      <span className="ml-2" style={{ color: 'var(--color-outline)' }}>
                         ({output.columns.slice(0, 5).join(', ')}
                         {output.columns.length > 5 ? '...' : ''})
                       </span>
