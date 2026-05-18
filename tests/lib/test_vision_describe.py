@@ -20,7 +20,9 @@ class TestBuildStatement:
         sql = _build_statement("/Volumes/c/s/v/job/sheet/")
         assert "ai_query(" in sql
         assert "files          => content" in sql
-        assert 'responseFormat => \'{"type":"json_object"}\'' in sql
+        # We do NOT pass responseFormat — Claude endpoints reject json_object,
+        # and prompt-level JSON instructions work reliably across models.
+        assert "responseFormat" not in sql
         assert "failOnError    => false" in sql
         assert "modelParameters" in sql
         assert "read_files('/Volumes/c/s/v/job/sheet/'" in sql
@@ -37,11 +39,12 @@ class TestBuildStatement:
 class TestBuildParameters:
     def test_named_parameters_shape(self):
         params = _build_parameters(endpoint="my-model", prompt="hi")
-        names = [p["name"] for p in params]
+        names = [p.name for p in params]
         assert names == ["endpoint", "prompt"]
-        values = {p["name"]: p["value"] for p in params}
+        values = {p.name: p.value for p in params}
         assert values["endpoint"] == "my-model"
         assert values["prompt"] == "hi"
+        assert all(p.type == "STRING" for p in params)
 
 
 class TestSafeJsonLoads:

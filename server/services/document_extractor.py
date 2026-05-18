@@ -27,6 +27,7 @@ from lib.vision import (
     ChunkRow as LibChunkRow,
     DescribeResult,
     VisionError,
+    build_ai_query_preview,
     describe_image,
     ensure_chunks_table,
     ensure_documents_table,
@@ -183,6 +184,28 @@ async def process_document_job(job: DocumentJob, file_path: str) -> None:
         await _set_status(job, DocumentJobStatus.EXTRACTING)
         endpoint = req.endpoint or VISION_MODEL
         prompt = req.prompt_override or _build_prompt(primary)
+
+        # Expose the generated SQL command on the job so the UI can preview it
+        # before/while it runs. This is what makes the feature feel like an
+        # enterprise tool — the user sees exactly what we asked the warehouse
+        # to do, can copy it, and trust the system.
+        try:
+            sql_preview = build_ai_query_preview(endpoint, prompt, volume_dir)
+        except Exception as exc:
+            logger.warning("Failed to build SQL preview: %s", exc)
+            sql_preview = ""
+        job.metadata["proposed_sql"] = sql_preview
+        job.metadata["prompt_used"] = prompt
+        job.metadata["endpoint_used"] = endpoint
+        job.metadata["volume_path"] = volume_dir
+        await _save(job)
+        if sql_preview:
+            activity_log.emit(
+                job.id,
+                f"Generated ai_query SQL for {endpoint} ({len(sql_preview)} chars) — preview available.",
+                "detail",
+            )
+
         activity_log.emit(job.id, f"Calling {endpoint} for vision extraction (this may take ~30s)...", "detail")
         t = time.monotonic()
         try:
@@ -213,6 +236,16 @@ async def process_document_job(job: DocumentJob, file_path: str) -> None:
         )
 
         if describe.error:
+            raw_preview = (describe.raw_response or "")[:1200]
+            logger.warning(
+                "doc-intel %s: vision returned no valid JSON. raw_response (first 1200 chars): %r",
+                job.id, raw_preview,
+            )
+            activity_log.emit(
+                job.id,
+                f"LLM raw response (first 400 chars): {raw_preview[:400]!r}",
+                "detail",
+            )
             await _set_status(
                 job,
                 DocumentJobStatus.READY_FOR_PREVIEW,
@@ -220,6 +253,7 @@ async def process_document_job(job: DocumentJob, file_path: str) -> None:
                     doc_id=str(uuid.uuid4()),
                     sheet_name=primary.sheet_name,
                     summary=describe.summary,
+                    extracted={"_raw_response_preview": raw_preview} if raw_preview else {},
                     rendered_volume_path=rendered_path,
                     model_used=endpoint,
                     extraction_status="error",
@@ -351,21 +385,35 @@ def _safe_sheet_name(name: str) -> str:
 
 
 def _build_prompt(sheet: SheetInventory) -> str:
+    """Build a compact instruction prompt for the vision model.
+
+    Design notes:
+    - The model already sees the rendered PNG of the sheet, so we do NOT dump
+      ``cell_text`` or the full ``named_ranges`` list. Pre v3 we did, which
+      produced prompts of ~55K chars and caused some vision models to return
+      empty responses (the prompt + image saturated their input budget).
+    - We include ONLY the inventory items the image can't reveal cleanly:
+      form controls (checkbox state, dropdown options), data validations
+      (allowed values), embedded comments, hyperlinks, merged-cell layout, and
+      image alt-text / anchors.
+    - A small sample of named ranges is kept for context (caps at 12).
+    """
     inventory_payload = {
         "sheet_name": sheet.sheet_name,
-        "images": [i.model_dump(exclude={"bytes_b64"}) for i in sheet.images],
-        "controls": [c.model_dump() for c in sheet.controls],
-        "data_validations": [d.model_dump() for d in sheet.data_validations],
-        "comments": [c.model_dump() for c in sheet.comments],
-        "named_ranges": sheet.named_ranges,
-        "hyperlinks": [h.model_dump() for h in sheet.hyperlinks],
-        "merged_cells": sheet.merged_cells,
-        "cell_text": sheet.cell_text,
+        "images": [i.model_dump(exclude={"bytes_b64"}) for i in sheet.images][:24],
+        "controls": [c.model_dump() for c in sheet.controls][:64],
+        "data_validations": [d.model_dump() for d in sheet.data_validations][:32],
+        "comments": [c.model_dump() for c in sheet.comments][:32],
+        "hyperlinks": [h.model_dump() for h in sheet.hyperlinks][:32],
+        "merged_cells": sheet.merged_cells[:64],
+        "named_ranges_sample": list(sheet.named_ranges)[:12],
+        "named_ranges_total": len(sheet.named_ranges),
+        "cells_total": len(sheet.cell_text),
     }
     inv_json = json.dumps(inventory_payload, ensure_ascii=False, indent=2)
-    # Truncate huge inventories to keep prompt manageable.
-    if len(inv_json) > 60000:
-        inv_json = inv_json[:60000] + "\n...(truncated)"
+    # Hard safety cap — the image is the primary signal, the inventory is a hint.
+    if len(inv_json) > 8000:
+        inv_json = inv_json[:8000] + "\n...(truncated)"
     return _DEFAULT_PROMPT.format(inventory_json=inv_json)
 
 

@@ -15,7 +15,7 @@ ai_parse_doc     – ai_parse_document wrapper for PDFs / Office docs
 delta_writer     – Idempotent table provisioning + VARIANT-typed INSERTs
 """
 
-from lib.vision.ai_describe import DescribeResult, describe_image
+from lib.vision.ai_describe import DescribeResult, build_ai_query_preview, describe_image
 from lib.vision.ai_parse_doc import parse_document
 from lib.vision.delta_writer import (
     ChunkRow,
@@ -52,6 +52,7 @@ __all__ = [
     "VisionError",
     "VisionExtractionError",
     "WorkbookInventory",
+    "build_ai_query_preview",
     "describe_image",
     "ensure_chunks_table",
     "ensure_documents_table",
