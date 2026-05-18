@@ -524,6 +524,10 @@ export async function getSettings() {
   return request<{ settings: Record<string, any> }>('/settings/');
 }
 
+export async function getFeatureAvailability() {
+  return request<Record<string, boolean>>('/settings/feature-availability');
+}
+
 export async function updateSettings(settings: Record<string, any>) {
   return request<{ status: string; errors?: Array<{ key: string; error: string }> }>('/settings/', {
     method: 'PUT',
@@ -551,4 +555,134 @@ export async function testSourceConnection(type: string, config: Record<string, 
     method: 'POST',
     body: JSON.stringify({ type, config }),
   });
+}
+
+// ────────────────────────────── Document Intelligence (BETA) ──────────────────
+export type DocumentJobStatus =
+  | 'pending'
+  | 'rendering'
+  | 'inventorying'
+  | 'extracting'
+  | 'ready_for_preview'
+  | 'loading'
+  | 'completed'
+  | 'failed';
+
+export interface ObjectRow {
+  type: string;
+  anchor?: string | null;
+  label?: string | null;
+  value?: string | null;
+  description?: string | null;
+}
+
+export interface DocumentChunkRow {
+  chunk_id: string;
+  chunk_type: string;
+  text: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface DocumentResult {
+  doc_id: string;
+  sheet_name: string;
+  title?: string | null;
+  summary: string;
+  extracted: Record<string, unknown>;
+  objects: ObjectRow[];
+  chunks: DocumentChunkRow[];
+  rendered_volume_path?: string | null;
+  model_used: string;
+  extraction_status: 'ok' | 'partial' | 'error';
+  extraction_error?: string | null;
+  latency_ms: number;
+}
+
+export interface DocumentIngestRequest {
+  warehouse_id: string;
+  target_catalog: string;
+  target_schema: string;
+  target_table?: string;
+  chunk_table?: string;
+  inbox_volume: string;
+  write_chunks?: boolean;
+  prompt_override?: string | null;
+  endpoint?: string | null;
+}
+
+export interface DocumentJobData {
+  id: string;
+  filename: string;
+  mode: 'document_intelligence';
+  status: DocumentJobStatus;
+  created_at: string;
+  updated_at?: string | null;
+  result?: DocumentResult | null;
+  error?: string | null;
+  metadata: Record<string, unknown>;
+  ingest_request?: DocumentIngestRequest | null;
+}
+
+export async function uploadDocumentIntel(
+  file: File,
+  req: DocumentIngestRequest,
+): Promise<DocumentJobData> {
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('warehouse_id', req.warehouse_id);
+  formData.append('target_catalog', req.target_catalog);
+  formData.append('target_schema', req.target_schema);
+  formData.append('inbox_volume', req.inbox_volume);
+  if (req.target_table) formData.append('target_table', req.target_table);
+  if (req.chunk_table) formData.append('chunk_table', req.chunk_table);
+  if (req.write_chunks !== undefined) formData.append('write_chunks', String(req.write_chunks));
+  if (req.prompt_override) formData.append('prompt_override', req.prompt_override);
+  if (req.endpoint) formData.append('endpoint', req.endpoint);
+  const res = await fetch(`${BASE_URL}/documents/upload`, { method: 'POST', body: formData });
+  if (!res.ok) {
+    const error = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(error.detail || 'Document upload failed');
+  }
+  return res.json();
+}
+
+export async function getDocumentJob(jobId: string) {
+  return request<DocumentJobData>(`/documents/${jobId}`);
+}
+
+export async function listDocumentJobs(limit = 50) {
+  return request<DocumentJobData[]>(`/documents/?limit=${limit}`);
+}
+
+export async function loadDocumentToDelta(jobId: string) {
+  return request<{ status: string; job_id: string; delta_status: string }>(
+    `/documents/${jobId}/load`,
+    { method: 'POST' },
+  );
+}
+
+export interface DocumentTelemetry {
+  total: number;
+  by_status: Record<string, number>;
+  extraction_status: Record<string, number>;
+  avg_latency_ms: number;
+  p95_latency_ms: number;
+  models_used: Record<string, number>;
+}
+
+export async function getDocumentTelemetry() {
+  return request<DocumentTelemetry>('/documents/_telemetry/summary');
+}
+
+export function subscribeDocumentActivity(
+  jobId: string,
+  onEvent: (event: { ts: number; message: string; level: string }) => void,
+): EventSource {
+  const es = new EventSource(`${BASE_URL}/documents/${jobId}/activity`);
+  es.onmessage = (msg) => {
+    try {
+      onEvent(JSON.parse(msg.data));
+    } catch { /* ignore */ }
+  };
+  return es;
 }
