@@ -3,6 +3,9 @@ SpreadsheetLLM-inspired compact text encoding for LLM consumption.
 
 Targets < 4K tokens. Encodes sheet structure (SKEL), number formats (FMT),
 and hints (EMPTY_ROWS, MERGE).
+
+When the ``enhanced_detection_v2`` toggle is ON, ``encode_sheet_auto()``
+uses the compressed encoding with enriched v2 cell features automatically.
 """
 
 import logging
@@ -708,6 +711,7 @@ def _collect_merge_hints_compressed(
     file_path: str,
     sheet_name: str,
     cell_features: Optional[list[dict]],
+    wb_cache: "WorkbookCache | None" = None,
 ) -> list[str]:
     merge_hints: list[str] = []
     if cell_features:
@@ -718,13 +722,17 @@ def _collect_merge_hints_compressed(
                 seen.add(mr)
                 merge_hints.append(mr)
     else:
-        wb = openpyxl.load_workbook(file_path, read_only=False, data_only=True)
-        ws = wb[sheet_name]
+        if wb_cache:
+            ws = wb_cache.get_sheet(sheet_name)
+        else:
+            wb = openpyxl.load_workbook(file_path, read_only=False, data_only=True)
+            ws = wb[sheet_name]
         for mr in ws.merged_cells.ranges:
             merge_hints.append(
                 f"{get_column_letter(mr.min_col)}{mr.min_row}:{get_column_letter(mr.max_col)}{mr.max_row}"
             )
-        wb.close()
+        if not wb_cache:
+            wb.close()
     return merge_hints
 
 
@@ -760,20 +768,33 @@ def _structure_line_for_row(
     return f"R{row_num}: [DATA] {disp}"
 
 
+_MIN_ROWS_FOR_INVERSE_INDEX = 10
+_MIN_REPEAT_COUNT_FOR_INVERSE = 5
+_MIN_DATA_ROWS_FOR_FORMAT_AGG = 10
+
+
 def encode_sheet_compressed(
     file_path: str,
     sheet_name: str,
     cell_features: Optional[list[dict]] = None,
     max_rows: int = 500,
     max_cols: int = 60,
+    wb_cache: "WorkbookCache | None" = None,
 ) -> str:
-    """SpreadsheetLLM SheetCompressor: 2-4x token reduction via structural anchors, inverse index, and format aggregation."""
+    """SpreadsheetLLM SheetCompressor: adaptive compression via structural anchors,
+    conditional inverse index, and conditional format aggregation.
+
+    Adaptive rules to avoid negative compression on small sheets:
+    - Inverse index only when >= 10 data rows AND repeated values >= 5
+    - Column type aggregation only when >= 10 data rows
+    - Small sheets (< 10 rows) get structure-only encoding
+    """
     if cell_features is None:
-        cell_features = extract_cell_features(file_path, sheet_name, max_rows, max_cols)
+        cell_features = extract_cell_features(file_path, sheet_name, max_rows, max_cols, wb_cache=wb_cache)
 
     grid, total_rows, total_cols = _grid_from_cell_features(cell_features)
     if not grid:
-        grid, total_rows, total_cols = _load_sheet_grid(file_path, sheet_name, max_rows, max_cols)
+        grid, total_rows, total_cols = _load_sheet_grid(file_path, sheet_name, max_rows, max_cols, wb_cache=wb_cache)
 
     if not grid:
         return f"[SHEET: {sheet_name} | 0 rows x 0 cols | COMPRESSED]\n# STRUCTURE\n(empty)"
@@ -786,10 +807,17 @@ def encode_sheet_compressed(
     anchor_rows = set(anchor_list)
 
     headers, data_start = _resolve_headers_and_data_start(grid, row_types)
-    col_types_line = _aggregate_column_types(grid, headers, data_start, row_types)
-    inverse = _build_inverse_index(grid, len(grid[0]), anchor_rows, row_types)
+    data_row_count = sum(1 for t in row_types if t == "DATA")
 
-    merge_hints = _collect_merge_hints_compressed(file_path, sheet_name, cell_features)
+    use_inverse_index = data_row_count >= _MIN_ROWS_FOR_INVERSE_INDEX
+    use_format_agg = data_row_count >= _MIN_DATA_ROWS_FOR_FORMAT_AGG
+
+    inverse: dict[int, dict[str, list[str]]] = {}
+    if use_inverse_index:
+        inverse = _build_inverse_index(grid, len(grid[0]), anchor_rows, row_types)
+        inverse = {c: v for c, v in inverse.items() if any(len(ranges) >= 1 for ranges in v.values())}
+
+    merge_hints = _collect_merge_hints_compressed(file_path, sheet_name, cell_features, wb_cache=wb_cache)
 
     empty_rows_1b = [i + 1 for i, t in enumerate(row_types) if t == "EMPTY"]
     data_row_indices = [i for i, t in enumerate(row_types) if t == "DATA"]
@@ -804,13 +832,15 @@ def encode_sheet_compressed(
     if omitted_data > 0:
         lines.append(f"  ... {omitted_data} homogeneous data rows omitted (anchors shown above) ...")
 
-    lines.append("")
-    lines.append("# COLUMN_TYPES")
-    lines.append(col_types_line)
+    if use_format_agg:
+        col_types_line = _aggregate_column_types(grid, headers, data_start, row_types)
+        lines.append("")
+        lines.append("# COLUMN_TYPES")
+        lines.append(col_types_line)
 
-    lines.append("")
-    lines.append("# INVERSE_INDEX")
-    if inverse:
+    if use_inverse_index and inverse:
+        lines.append("")
+        lines.append("# INVERSE_INDEX")
         for c in sorted(inverse.keys()):
             col_letter = get_column_letter(c + 1)
             segments: list[str] = []
@@ -819,13 +849,68 @@ def encode_sheet_compressed(
                 seg = " | ".join(ranges)
                 segments.append(f'"{val}" -> {seg}')
             lines.append(f"INV_{col_letter}: " + " | ".join(segments))
-    else:
-        lines.append("(none)")
 
     lines.append("")
     lines.append("# HINTS")
-    lines.append(f"EMPTY_ROWS: {len(empty_rows_1b)}")
+    if empty_rows_1b:
+        lines.append(f"EMPTY_ROWS: {len(empty_rows_1b)}")
     for m in merge_hints[:20]:
         lines.append(f"MERGE: {m}")
 
     return "\n".join(lines)
+
+
+def encode_sheet_auto(
+    file_path: str,
+    sheet_name: str,
+    cell_features: Optional[list[dict]] = None,
+    max_rows: int = 500,
+    max_cols: int = 60,
+    wb_cache: "WorkbookCache | None" = None,
+) -> tuple[str, str]:
+    """Toggle-aware encoding: returns (encoded_text, encoding_mode).
+
+    When ``enhanced_detection_v2`` is ON:
+    - Uses v2 cell features (40+) if none were provided
+    - Always uses compressed encoding (anchors + inverse index)
+    - Returns mode ``"v2_compressed"``
+
+    When OFF:
+    - Picks the shorter of compressed vs standard encoding
+    - Returns mode ``"compressed"`` or ``"standard"``
+    """
+    from server.config import get_setting
+
+    enhanced = get_setting("enhanced_detection_v2", False)
+
+    if enhanced:
+        if cell_features is None:
+            from server.services.cell_features import extract_cell_features_auto
+            cell_features = extract_cell_features_auto(file_path, sheet_name, max_rows, max_cols, wb_cache)
+
+        compressed = encode_sheet_compressed(
+            file_path, sheet_name, cell_features=cell_features,
+            max_rows=max_rows, max_cols=max_cols, wb_cache=wb_cache,
+        )
+        token_est = len(compressed.split())
+        logger.debug("v2 compressed encoding for '%s': ~%d tokens", sheet_name, token_est)
+        return compressed, "v2_compressed"
+
+    if cell_features is None:
+        cell_features = extract_cell_features(file_path, sheet_name, max_rows, max_cols, wb_cache=wb_cache)
+
+    compressed = encode_sheet_compressed(
+        file_path, sheet_name, cell_features=cell_features,
+        max_rows=max_rows, max_cols=max_cols, wb_cache=wb_cache,
+    )
+    standard = encode_sheet(
+        file_path, sheet_name, cell_features=cell_features,
+        max_rows=min(max_rows, 200), max_cols=max_cols, wb_cache=wb_cache,
+    )
+
+    if compressed and "(empty)" not in compressed[:50]:
+        if len(compressed.split()) <= len(standard.split()):
+            return compressed, "compressed"
+    if standard:
+        return standard, "standard"
+    return compressed or "", "compressed"

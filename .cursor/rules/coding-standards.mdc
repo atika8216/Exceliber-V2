@@ -1,0 +1,91 @@
+---
+description: Exceliber coding standards for Python and TypeScript
+globs: "**/*.{py,ts,tsx}"
+alwaysApply: true
+---
+
+# Exceliber Coding Standards
+
+## Python (Backend)
+
+- Python 3.11+ required
+- PEP 8 style with 120 character line limit
+- Type hints on all function signatures and return types
+- Use Pydantic v2 BaseModel for all request/response schemas
+- Use `async def` for all route handlers and service methods that do I/O
+- Use `Optional[T]` not `T | None` for Pydantic field compatibility
+- Exceptions: raise HTTPException with meaningful status codes and detail messages
+- Use `logging` module (not print) for all backend logging
+- Every route module must define an `APIRouter` with a prefix tag
+
+### Pydantic Model Pattern
+
+```python
+from pydantic import BaseModel, Field
+from typing import Optional
+from datetime import datetime
+
+class JobResponse(BaseModel):
+    id: str = Field(..., description="Unique job identifier")
+    status: str = Field(default="pending")
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    error: Optional[str] = None
+```
+
+### Route Pattern
+
+```python
+from fastapi import APIRouter, UploadFile, HTTPException
+router = APIRouter(prefix="/upload", tags=["upload"])
+
+@router.post("/")
+async def upload_file(file: UploadFile) -> dict:
+    ...
+```
+
+## TypeScript (Frontend)
+
+- Strict mode enabled in tsconfig.json
+- Functional components only (no class components)
+- Props interfaces defined inline or co-located with component
+- Zustand for all global state management
+- Use `lucide-react` for icons
+- TailwindCSS for all styling (no CSS modules, no styled-components)
+- API calls go through `frontend/src/api/` client functions
+- Use `async/await` for all API calls (no raw `.then()`)
+
+### Component Pattern
+
+```tsx
+interface Props {
+  title: string;
+  onAction: () => void;
+}
+
+export function MyComponent({ title, onAction }: Props) {
+  return <div className="p-4">{title}</div>;
+}
+```
+
+### Store Pattern (Zustand)
+
+```tsx
+import { create } from 'zustand';
+
+interface AppStore {
+  files: File[];
+  addFile: (file: File) => void;
+}
+
+export const useAppStore = create<AppStore>((set) => ({
+  files: [],
+  addFile: (file) => set((s) => ({ files: [...s.files, file] })),
+}));
+```
+
+## Shared
+
+- No `any` types in TypeScript, no `# type: ignore` in Python without justification
+- All API endpoints return JSON with consistent envelope: `{ data, error, metadata }`
+- UTC timestamps everywhere; convert to local only in UI
+- Environment-specific config via env vars, never hardcoded

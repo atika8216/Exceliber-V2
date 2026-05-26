@@ -6,11 +6,16 @@ deciding when to use vision detection and merging text/vision results.
 """
 
 import io
+import json
 import logging
+import re
 import uuid
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 import openpyxl
+
+if TYPE_CHECKING:
+    from server.services.workbook_cache import WorkbookCache
 
 try:
     from PIL import Image, ImageDraw, ImageFont
@@ -21,7 +26,11 @@ except ImportError:
     Image = ImageDraw = ImageFont = None  # type: ignore[misc, assignment]
 from openpyxl.utils import get_column_letter
 
+from lib.excel.renderer import map_values_to_coordinates
+
 logger = logging.getLogger(__name__)
+
+_CORNER_KEYS = ("top_left", "top_right", "bottom_left", "bottom_right")
 
 
 def _color_to_hex(color) -> Optional[str]:
@@ -152,6 +161,95 @@ def render_sheet_to_html(
     html_parts.append("</table>")
     wb.close()
     return "\n".join(html_parts)
+
+
+def _extract_json_array_from_vision_response(text: str) -> Optional[str]:
+    """Pull a JSON array substring from an LLM reply (markdown fence or first balanced [...])."""
+    stripped = text.strip()
+    fence = re.search(r"```(?:json)?\s*(\[[\s\S]*\])\s*```", stripped)
+    if fence:
+        return fence.group(1)
+    start = stripped.find("[")
+    if start == -1:
+        return None
+    depth = 0
+    for i in range(start, len(stripped)):
+        ch = stripped[i]
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+            if depth == 0:
+                return stripped[start : i + 1]
+    return None
+
+
+def decode_vision_boundaries(
+    vision_response: str,
+    grid: list[list[tuple[object, dict]]],
+) -> list[dict]:
+    """Parse LLM vision JSON with corner cell labels; return table dicts with location A1 ranges."""
+    raw = _extract_json_array_from_vision_response(vision_response)
+    if raw is None:
+        logger.warning("decode_vision_boundaries: could not extract JSON array from vision response")
+        return []
+    try:
+        tables = json.loads(raw)
+    except json.JSONDecodeError as e:
+        logger.warning("decode_vision_boundaries: JSON parse failed: %s", e)
+        return []
+    if not isinstance(tables, list):
+        logger.warning("decode_vision_boundaries: expected a JSON array, got %s", type(tables).__name__)
+        return []
+
+    out: list[dict] = []
+    for idx, tbl in enumerate(tables):
+        if not isinstance(tbl, dict):
+            logger.warning("decode_vision_boundaries: skipping non-object entry at index %s", idx)
+            continue
+        corner_texts = [str(tbl.get(k, "") or "").strip() for k in _CORNER_KEYS]
+        if not all(corner_texts):
+            logger.warning(
+                "decode_vision_boundaries: skipping table at index %s — missing corner text",
+                idx,
+            )
+            continue
+        coords = map_values_to_coordinates(grid, corner_texts)
+        if any(r == -1 and c == -1 for r, c in coords):
+            logger.warning(
+                "decode_vision_boundaries: skipping table at index %s — corner not found in grid",
+                idx,
+            )
+            continue
+        rows = [r for r, _ in coords]
+        cols = [c for _, c in coords]
+        min_r, max_r = min(rows), max(rows)
+        min_c, max_c = min(cols), max(cols)
+        loc = (
+            f"{get_column_letter(min_c + 1)}{min_r + 1}:"
+            f"{get_column_letter(max_c + 1)}{max_r + 1}"
+        )
+        suggested = tbl.get("table_name")
+        if suggested is not None:
+            s = str(suggested).strip()
+            suggested = s if s else None
+        conf_raw = tbl.get("confidence", 0.75)
+        try:
+            confidence = float(conf_raw)
+        except (TypeError, ValueError):
+            confidence = 0.75
+        classification = tbl.get("classification", "table")
+        if not isinstance(classification, str):
+            classification = str(classification) if classification is not None else "table"
+        out.append(
+            {
+                "location": loc,
+                "confidence": confidence,
+                "suggested_name": suggested,
+                "classification": classification,
+            }
+        )
+    return out
 
 
 def should_use_vision(
@@ -540,6 +638,7 @@ def render_sheet_to_image(
     sheet_name: str,
     max_rows: int = 80,
     max_cols: int = 30,
+    wb_cache: "WorkbookCache | None" = None,
 ) -> bytes | None:
     """Render sheet as PNG image for vision model consumption. Returns PNG bytes or None on failure."""
     if not _PIL_AVAILABLE or Image is None or ImageDraw is None:
@@ -556,8 +655,11 @@ def render_sheet_to_image(
 
     wb = None
     try:
-        wb = openpyxl.load_workbook(file_path, read_only=False, data_only=True)
-        ws = wb[sheet_name]
+        if wb_cache:
+            ws = wb_cache.get_sheet(sheet_name)
+        else:
+            wb = openpyxl.load_workbook(file_path, read_only=False, data_only=True)
+            ws = wb[sheet_name]
 
         total_rows = ws.max_row or 0
         total_cols = ws.max_column or 0

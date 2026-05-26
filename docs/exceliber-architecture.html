@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Exceliber — System Architecture</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+    background: #F9F7F4; color: #333; padding: 24px 32px;
+  }
+  h1 { font-size: 26px; font-weight: 700; color: #1B3139; margin-bottom: 3px; max-width: 1280px; margin-left: auto; margin-right: auto; }
+  .subtitle { font-size: 11.5px; color: #888; margin-bottom: 18px; max-width: 1280px; margin-left: auto; margin-right: auto; }
+  svg.ic { display: block; margin: 0 auto 3px; }
+  code { font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace; }
+  .diagram { max-width: 1280px; margin: 0 auto; }
+
+  /* ========== LAYER SHARED ========== */
+  .layer { border-radius: 10px; padding: 14px 16px; margin-bottom: 6px; position: relative; }
+  .layer-label {
+    position: absolute; top: -9px; left: 16px;
+    background: #F9F7F4; padding: 0 8px;
+    font-size: 9px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.6px; border-radius: 3px;
+  }
+  .layer h2 { font-size: 13px; font-weight: 700; text-align: center; margin-bottom: 10px; }
+
+  /* ========== FLOW ARROWS ========== */
+  .flow-separator {
+    display: flex; align-items: center; justify-content: center;
+    gap: 20px; padding: 4px 0; color: #aaa; font-size: 9px;
+  }
+  .flow-separator .arrow { display: flex; flex-direction: column; align-items: center; gap: 0; }
+  .flow-separator .arrow svg { opacity: 0.45; }
+  .flow-separator .flow-label { color: #999; font-size: 8px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; }
+
+  /* ========== LAYER 1: USERS ========== */
+  .layer-1 { background: #FFFFFF; border: 1px solid #E0DCDA; }
+  .layer-1 .layer-label { color: #1B3139; background: #fff; }
+  .card-row { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .card-item {
+    background: #F9F7F4; border: 1px solid #E0DCDA; border-radius: 8px;
+    padding: 10px 16px; text-align: center; min-width: 160px; flex: 1; max-width: 240px;
+  }
+  .card-item .name { font-weight: 700; color: #1B3139; font-size: 11px; display: block; margin-top: 4px; }
+  .card-item .detail { color: #888; font-size: 8.5px; margin-top: 2px; }
+
+  /* ========== LAYER 2: APPLICATION ========== */
+  .layer-2 { background: #FFF0EE; border: 2px solid #FF3621; }
+  .layer-2 .layer-label { color: #FF3621; border: 1px solid #FF3621; background: #FFF0EE; }
+  .layer-2 h2 { color: #FF3621; }
+  .app-row { display: flex; gap: 10px; margin-bottom: 0; }
+  .app-section {
+    flex: 1; background: #fff; border: 1px solid #FECDC8; border-radius: 8px;
+    padding: 10px; position: relative;
+  }
+  .app-section h3 { font-size: 10px; font-weight: 700; text-align: center; margin-bottom: 8px; }
+  .section-badge {
+    position: absolute; top: -7px; left: -7px;
+    background: #FF3621; color: #fff; border-radius: 50%;
+    width: 20px; height: 20px; display: flex; align-items: center; justify-content: center;
+    font-size: 9px; font-weight: 700; z-index: 2;
+  }
+  .fe-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+  .fe-item {
+    background: #FFF0EE; border: 1px solid #FECDC8; border-radius: 5px;
+    padding: 5px 6px; font-size: 8.5px; text-align: center; line-height: 1.25;
+  }
+  .fe-item .name { font-weight: 700; color: #E8320B; display: block; }
+  .route-list { list-style: none; padding: 0; }
+  .route-list li {
+    background: #FFF7F6; border: 1px solid #FECDC8; border-radius: 5px;
+    padding: 4px 7px; margin-bottom: 4px; font-size: 8px; line-height: 1.3;
+    display: flex; align-items: baseline; gap: 5px;
+  }
+  .route-list .method {
+    font-weight: 700; font-size: 7.5px; padding: 1px 4px; border-radius: 3px;
+    color: #fff; flex-shrink: 0;
+  }
+  .method-get { background: #00A972; }
+  .method-post { background: #FF3621; }
+  .method-put { background: #1B3139; }
+  .route-list .path { font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace; color: #333; font-size: 8px; }
+  .route-list .desc { color: #888; font-size: 7.5px; margin-left: auto; }
+
+  /* ========== LAYER 3: SERVICES ========== */
+  .layer-3 { background: #FFF0EE; border: 2px solid #E8320B; }
+  .layer-3 .layer-label { color: #1B3139; border: 1px solid #E8320B; background: #FFF0EE; }
+  .layer-3 h2 { color: #1B3139; }
+  .svc-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+  .svc-card {
+    background: #fff; border: 1px solid #FECDC8; border-radius: 8px;
+    padding: 10px 6px; text-align: center;
+  }
+  .svc-card .name { font-weight: 700; color: #1B3139; font-size: 10px; display: block; margin-top: 3px; }
+  .svc-card .role { color: #666; font-size: 7.5px; margin-top: 2px; display: block; }
+  .svc-card .conn {
+    margin-top: 4px; font-size: 7px; color: #FF3621;
+    font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+    background: #FFF0EE; border-radius: 3px; padding: 2px 4px; display: inline-block;
+  }
+
+  /* sub-section row within services */
+  .svc-section-row { display: flex; gap: 10px; margin-top: 10px; }
+  .svc-subsection {
+    flex: 1; background: #fff; border: 1px solid #FECDC8; border-radius: 8px;
+    padding: 10px; position: relative;
+  }
+  .svc-subsection h3 { font-size: 10px; font-weight: 700; color: #1B3139; text-align: center; margin-bottom: 6px; }
+  .perf-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+  .perf-item {
+    background: #E6F7F0; border: 1px solid #00A972; border-radius: 5px;
+    padding: 5px 6px; text-align: center; font-size: 8px;
+  }
+  .perf-item .name { font-weight: 700; color: #00A972; display: block; font-size: 8.5px; }
+  .perf-item .val { color: #666; font-size: 7.5px; margin-top: 1px; display: block; }
+
+  /* ========== LAYER 4: DATA ========== */
+  .layer-4 { background: #F9F7F4; border: 2px solid #1B3139; }
+  .layer-4 .layer-label { color: #1B3139; border: 1px solid #1B3139; background: #F9F7F4; }
+  .layer-4 h2 { color: #1B3139; }
+  .data-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+  .data-card {
+    background: #fff; border: 1px solid #D5D0CC; border-radius: 8px;
+    padding: 8px 6px; text-align: center;
+  }
+  .data-card .name { font-weight: 700; color: #1B3139; font-size: 9px; display: block; margin-top: 3px; }
+  .data-card .table-name {
+    font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+    font-size: 7px; color: #FF3621; margin-top: 2px; display: block;
+    background: #FFF0EE; border-radius: 3px; padding: 2px 4px;
+  }
+  .data-card .detail { color: #888; font-size: 7.5px; margin-top: 2px; }
+
+  /* ========== GOVERNANCE ========== */
+  .governance-strip {
+    background: #1B3139; color: #fff; border-radius: 6px;
+    padding: 6px 14px; text-align: center; font-size: 11px; font-weight: 600;
+    display: flex; align-items: center; justify-content: center; gap: 12px;
+    margin-bottom: 6px;
+  }
+  .governance-strip .gov-item { display: flex; align-items: center; gap: 5px; font-size: 9px; font-weight: 500; }
+
+  /* ========== PLATFORM ========== */
+  .platform-header {
+    background: linear-gradient(135deg, #FF3621, #E8320B);
+    color: #fff; border-radius: 8px; padding: 10px 16px; margin-bottom: 6px;
+    text-align: center; font-size: 13px; font-weight: 700; letter-spacing: 0.3px;
+  }
+
+  /* ========== LEGEND ========== */
+  .legend {
+    margin-top: 14px; font-size: 10px; color: #777; line-height: 1.6;
+    max-width: 1280px; margin-left: auto; margin-right: auto;
+  }
+  .legend-row { display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; margin-bottom: 5px; }
+  .legend-line { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; color: #555; }
+  .legend-swatch { display: inline-block; width: 14px; height: 14px; border-radius: 3px; border: 1px solid #ccc; }
+  .legend-footer { text-align: center; margin-top: 6px; font-size: 10px; color: #aaa; }
+
+  /* ========== FLOWS SECTION ========== */
+  .flows-row { display: flex; gap: 10px; margin-top: 10px; }
+  .flow-card {
+    flex: 1; background: #fff; border: 1px solid #FECDC8; border-radius: 8px;
+    padding: 10px 12px; position: relative;
+  }
+  .flow-card h4 { font-size: 10px; font-weight: 700; color: #1B3139; margin-bottom: 6px; text-align: center; }
+  .flow-badge {
+    position: absolute; top: -7px; left: -7px;
+    background: #FF3621; color: #fff; border-radius: 50%;
+    width: 20px; height: 20px; display: flex; align-items: center; justify-content: center;
+    font-size: 10px; font-weight: 700; z-index: 2;
+  }
+  .flow-steps { list-style: none; padding: 0; }
+  .flow-steps li {
+    font-size: 8px; color: #555; padding: 3px 0; border-bottom: 1px dashed #E0DCDA;
+    display: flex; align-items: center; gap: 5px;
+  }
+  .flow-steps li:last-child { border-bottom: none; }
+  .step-num {
+    background: #FF3621; color: #fff; width: 14px; height: 14px; border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 7px; font-weight: 700; flex-shrink: 0;
+  }
+  .step-num-green { background: #00A972; }
+</style>
+</head>
+<body>
+
+<h1>Exceliber — System Architecture</h1>
+<p class="subtitle">AI-Powered Excel Intelligence Platform on Databricks &nbsp;|&nbsp; React + FastAPI + Foundation Model API + Lakebase Autoscale</p>
+
+<div class="diagram">
+
+  <!-- ============================================ -->
+  <!-- LAYER 1: USERS                               -->
+  <!-- ============================================ -->
+  <div class="layer layer-1">
+    <span class="layer-label">Users</span>
+    <h2 style="color:#1B3139;">User Personas</h2>
+    <div class="card-row">
+      <div class="card-item">
+        <svg class="ic" width="28" height="28" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8" r="4" stroke="#1B3139" stroke-width="1.5"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7" stroke="#1B3139" stroke-width="1.5"/></svg>
+        <span class="name">Data Engineer</span>
+        <span class="detail">Complex ETL from Excel to Delta</span>
+      </div>
+      <div class="card-item">
+        <svg class="ic" width="28" height="28" viewBox="0 0 24 24" fill="none"><path d="M3 20h18M5 17V10M9 17V7M13 17V12M17 17V5" stroke="#1B3139" stroke-width="2" stroke-linecap="round"/></svg>
+        <span class="name">Data Analyst</span>
+        <span class="detail">Multi-source combine & transform</span>
+      </div>
+      <div class="card-item">
+        <svg class="ic" width="28" height="28" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="2" stroke="#1B3139" stroke-width="1.3"/><path d="M4 9h16M9 4v16" stroke="#1B3139" stroke-width="1"/></svg>
+        <span class="name">Business User</span>
+        <span class="detail">Spreadsheet upload & governance</span>
+      </div>
+      <div class="card-item">
+        <svg class="ic" width="28" height="28" viewBox="0 0 24 24" fill="none"><path d="M12 2L4 5v6c0 5.55 3.84 10.74 8 12 4.16-1.26 8-6.45 8-12V5l-8-3z" stroke="#1B3139" stroke-width="1.5"/><path d="M9 12l2 2 4-4" stroke="#1B3139" stroke-width="1.5"/></svg>
+        <span class="name">Platform Admin</span>
+        <span class="detail">Settings, models, connections</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- flow arrow -->
+  <div class="flow-separator">
+    <div class="arrow"><svg width="16" height="16" viewBox="0 0 24 24"><path d="M12 4v16m0 0l-5-5m5 5l5-5" stroke="#FF3621" stroke-width="2" fill="none" stroke-linecap="round"/></svg></div>
+    <span class="flow-label">React SPA &nbsp;•&nbsp; REST + SSE</span>
+    <div class="arrow"><svg width="16" height="16" viewBox="0 0 24 24"><path d="M12 4v16m0 0l-5-5m5 5l5-5" stroke="#FF3621" stroke-width="2" fill="none" stroke-linecap="round"/></svg></div>
+  </div>
+
+  <!-- ============================================ -->
+  <!-- LAYER 2: APPLICATION                         -->
+  <!-- ============================================ -->
+  <div class="layer layer-2">
+    <span class="layer-label">Application</span>
+    <h2>Exceliber Application Layer</h2>
+
+    <div class="app-row">
+      <!-- Frontend -->
+      <div class="app-section" style="flex:1;">
+        <div class="section-badge">FE</div>
+        <h3 style="color:#E8320B;">React Frontend</h3>
+        <div class="fe-grid">
+          <div class="fe-item"><span class="name">SmartParse</span> Upload → Detect → Load</div>
+          <div class="fe-item"><span class="name">CombineTransform</span> NL → Code → Export</div>
+          <div class="fe-item"><span class="name">FileUploader</span> Drag & drop zone</div>
+          <div class="fe-item"><span class="name">TableDetector</span> Region detection UI</div>
+          <div class="fe-item"><span class="name">ActivityLog</span> Real-time SSE stream</div>
+          <div class="fe-item"><span class="name">AIInsights</span> Summary & relationships</div>
+          <div class="fe-item"><span class="name">LoadToTable</span> UC browse + AI suggest</div>
+          <div class="fe-item"><span class="name">NormalizedPreview</span> Transform preview</div>
+          <div class="fe-item"><span class="name">Connections</span> SP / SFTP / Volumes</div>
+          <div class="fe-item"><span class="name">Admin</span> Settings & models</div>
+        </div>
+      </div>
+
+      <!-- Backend Routes -->
+      <div class="app-section" style="flex:1.3;">
+        <div class="section-badge" style="background:#1B3139;">BE</div>
+        <h3 style="color:#1B3139;">FastAPI Backend (/api)</h3>
+        <ul class="route-list">
+          <li><span class="method method-post">POST</span><span class="path">/upload/</span><span class="desc">File upload + batch</span></li>
+          <li><span class="method method-post">POST</span><span class="path">/parse/{id}</span><span class="desc">Parse + detect tables</span></li>
+          <li><span class="method method-get">GET</span><span class="path">/parse/{id}/activity</span><span class="desc">SSE activity stream</span></li>
+          <li><span class="method method-post">POST</span><span class="path">/parse/{id}/enhance</span><span class="desc">AI enrich (types, quality)</span></li>
+          <li><span class="method method-post">POST</span><span class="path">/parse/{id}/normalize</span><span class="desc">3-phase normalize</span></li>
+          <li><span class="method method-post">POST</span><span class="path">/transform/generate</span><span class="desc">NL → Python code</span></li>
+          <li><span class="method method-post">POST</span><span class="path">/export/delta</span><span class="desc">Load to Delta table</span></li>
+          <li><span class="method method-get">GET</span><span class="path">/catalog/catalogs</span><span class="desc">Browse Unity Catalog</span></li>
+          <li><span class="method method-post">POST</span><span class="path">/catalog/suggest-target</span><span class="desc">AI target suggestion</span></li>
+          <li><span class="method method-post">POST</span><span class="path">/edits/suggest</span><span class="desc">AI edit + undo stack</span></li>
+          <li><span class="method method-get">GET</span><span class="path">/health</span><span class="desc">System health + cache stats</span></li>
+        </ul>
+      </div>
+
+      <!-- Two Flows -->
+      <div class="app-section" style="flex:0.9;">
+        <div class="section-badge" style="background:#00A972;">⚡</div>
+        <h3 style="color:#1B3139;">Application Flows</h3>
+        <div style="margin-bottom: 8px;">
+          <div style="font-size:9px;font-weight:700;color:#FF3621;margin-bottom:4px;">Flow B: Smart Parse & Load</div>
+          <ol class="flow-steps">
+            <li><span class="step-num">1</span> Upload Excel file</li>
+            <li><span class="step-num">2</span> 4-layer table detection</li>
+            <li><span class="step-num">3</span> AI enrichment (32 calls)</li>
+            <li><span class="step-num">4</span> Normalize / cleanse</li>
+            <li><span class="step-num">5</span> Schema match → Load</li>
+          </ol>
+        </div>
+        <div>
+          <div style="font-size:9px;font-weight:700;color:#00A972;margin-bottom:4px;">Flow A: Combine & Transform</div>
+          <ol class="flow-steps">
+            <li><span class="step-num step-num-green">1</span> Connect multi-source</li>
+            <li><span class="step-num step-num-green">2</span> NL prompt → code gen</li>
+            <li><span class="step-num step-num-green">3</span> Edit in Monaco</li>
+            <li><span class="step-num step-num-green">4</span> Execute → preview</li>
+            <li><span class="step-num step-num-green">5</span> Export (Excel / Volume)</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- flow arrow -->
+  <div class="flow-separator">
+    <span class="flow-label">async / await</span>
+    <div class="arrow"><svg width="16" height="16" viewBox="0 0 24 24"><path d="M12 4v16m0 0l-5-5m5 5l5-5" stroke="#999" stroke-width="2" fill="none" stroke-linecap="round"/></svg></div>
+    <span class="flow-label">asyncio.gather</span>
+  </div>
+
+  <!-- ============================================ -->
+  <!-- LAYER 3: SERVICES & INTELLIGENCE             -->
+  <!-- ============================================ -->
+  <div class="layer layer-3">
+    <span class="layer-label">Services &amp; Intelligence</span>
+    <h2>Core Services</h2>
+    <div class="svc-grid">
+      <div class="svc-card">
+        <svg class="ic" width="26" height="26" viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="2" stroke="#1B3139" stroke-width="1.3"/><path d="M4 9h16M9 4v16" stroke="#1B3139" stroke-width="1"/></svg>
+        <span class="name">Excel Parser</span>
+        <span class="role">openpyxl multi-layer parsing</span>
+        <span class="conn">WorkbookCache</span>
+      </div>
+      <div class="svc-card">
+        <svg class="ic" width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" stroke="#1B3139" stroke-width="1.5" stroke-linecap="round"/></svg>
+        <span class="name">Table Detector</span>
+        <span class="role">GridGulp + ensemble merge</span>
+        <span class="conn">confidence ≥ 0.85</span>
+      </div>
+      <div class="svc-card">
+        <svg class="ic" width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" stroke="#1B3139" stroke-width="1.5" stroke-linejoin="round"/></svg>
+        <span class="name">LLM Engine</span>
+        <span class="role">Foundation Model API client</span>
+        <span class="conn">adaptive 8–16</span>
+      </div>
+      <div class="svc-card">
+        <svg class="ic" width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M4 6h16M4 10h16M4 14h10M4 18h6" stroke="#1B3139" stroke-width="1.5" stroke-linecap="round"/></svg>
+        <span class="name">Sheet Encoder</span>
+        <span class="role">SpreadsheetLLM-style SKEL/FMT</span>
+        <span class="conn">compact text</span>
+      </div>
+      <div class="svc-card">
+        <svg class="ic" width="26" height="26" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="3" stroke="#1B3139" stroke-width="1.5"/><path d="M12 1v4m0 14v4m-9-11h4m14 0h4m-2.64-6.36l-2.83 2.83M7.47 16.53l-2.83 2.83m0-14.72l2.83 2.83m9.06 9.06l2.83 2.83" stroke="#1B3139" stroke-width="1.3"/></svg>
+        <span class="name">Cell Features</span>
+        <span class="role">Bulk iter_rows() extraction</span>
+        <span class="conn">formatting + style</span>
+      </div>
+    </div>
+
+    <!-- Sub-sections: Normalize Pipeline + Intelligence -->
+    <div class="svc-section-row">
+      <div class="svc-subsection" style="flex:1.2;">
+        <div class="section-badge" style="background:#E8320B;">N</div>
+        <h3>Normalize Pipeline (3-Phase)</h3>
+        <div style="display:flex;gap:6px;">
+          <div style="flex:1;background:#FFF0EE;border:1px solid #FECDC8;border-radius:6px;padding:6px;text-align:center;">
+            <div style="font-weight:700;font-size:9px;color:#FF3621;">① Scout</div>
+            <div style="font-size:7.5px;color:#666;">Structure analysis<br/>Pattern grouping</div>
+          </div>
+          <div style="display:flex;align-items:center;color:#aaa;font-size:14px;">→</div>
+          <div style="flex:1;background:#FFF0EE;border:1px solid #FECDC8;border-radius:6px;padding:6px;text-align:center;">
+            <div style="font-weight:700;font-size:9px;color:#FF3621;">② Architect</div>
+            <div style="font-size:7.5px;color:#666;">Transform planning<br/>Code generation</div>
+          </div>
+          <div style="display:flex;align-items:center;color:#aaa;font-size:14px;">→</div>
+          <div style="flex:1;background:#FFF0EE;border:1px solid #FECDC8;border-radius:6px;padding:6px;text-align:center;">
+            <div style="font-weight:700;font-size:9px;color:#FF3621;">③ Execute</div>
+            <div style="font-size:7.5px;color:#666;">Parallel pandas<br/>Type-safe patches</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="svc-subsection" style="flex:1;">
+        <div class="section-badge" style="background:#00A972;">AI</div>
+        <h3>Intelligence &amp; Optimization</h3>
+        <div class="perf-grid">
+          <div class="perf-item"><span class="name">Model Router</span><span class="val">SKIP / CHEAP / EXPENSIVE</span></div>
+          <div class="perf-item"><span class="name">LLM Cache</span><span class="val">SHA256 LRU, 1h TTL</span></div>
+          <div class="perf-item"><span class="name">Complexity Score</span><span class="val">0.0 – 1.0 per sheet</span></div>
+          <div class="perf-item"><span class="name">Confidence Gate</span><span class="val">Skip ensemble ≥ 0.85</span></div>
+          <div class="perf-item"><span class="name">Sheet Dedup</span><span class="val">Fingerprint + clone</span></div>
+          <div class="perf-item"><span class="name">Table Cap</span><span class="val">Top 15 (enrich) / 20</span></div>
+        </div>
+      </div>
+
+      <div class="svc-subsection" style="flex:0.6;">
+        <div class="section-badge" style="background:#1B3139;">⚡</div>
+        <h3>Edit Engine</h3>
+        <div style="font-size:8px;color:#555;line-height:1.5;padding:0 4px;">
+          <div style="margin-bottom:3px;">✦ AI suggest per table</div>
+          <div style="margin-bottom:3px;">✦ Accept / undo stack</div>
+          <div style="margin-bottom:3px;">✦ Before / after preview</div>
+          <div>✦ NL inline edit</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- flow arrow -->
+  <div class="flow-separator">
+    <span class="flow-label">asyncpg</span>
+    <div class="arrow"><svg width="16" height="16" viewBox="0 0 24 24"><path d="M12 4v16m0 0l-5-5m5 5l5-5" stroke="#999" stroke-width="2" fill="none" stroke-linecap="round"/></svg></div>
+    <span class="flow-label">openpyxl + PyArrow</span>
+  </div>
+
+  <!-- ============================================ -->
+  <!-- LAYER 4: DATA & PERSISTENCE                  -->
+  <!-- ============================================ -->
+  <div class="layer layer-4">
+    <span class="layer-label">Data &amp; Persistence</span>
+    <h2>Storage &amp; State Management</h2>
+    <div class="data-grid">
+      <div class="data-card">
+        <svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none"><ellipse cx="12" cy="7" rx="8" ry="3" stroke="#1B3139" stroke-width="1.5"/><path d="M4 7v10c0 1.66 3.58 3 8 3s8-1.34 8-3V7" stroke="#1B3139" stroke-width="1.5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" stroke="#1B3139" stroke-width="1.2"/></svg>
+        <span class="name">Job Store</span>
+        <span class="table-name">jobs (id, data JSONB)</span>
+        <span class="detail">In-memory + Lakebase write-through</span>
+      </div>
+      <div class="data-card">
+        <svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none"><ellipse cx="12" cy="7" rx="8" ry="3" stroke="#1B3139" stroke-width="1.5"/><path d="M4 7v10c0 1.66 3.58 3 8 3s8-1.34 8-3V7" stroke="#1B3139" stroke-width="1.5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" stroke="#1B3139" stroke-width="1.2"/></svg>
+        <span class="name">Connectors</span>
+        <span class="table-name">connectors (id, data JSONB)</span>
+        <span class="detail">SharePoint, SFTP, Volumes configs</span>
+      </div>
+      <div class="data-card">
+        <svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M12 2L4 5v6c0 5.55 3.84 10.74 8 12 4.16-1.26 8-6.45 8-12V5l-8-3z" stroke="#1B3139" stroke-width="1.5"/></svg>
+        <span class="name">Audit Log</span>
+        <span class="table-name">audit_log (action, detail, ts)</span>
+        <span class="detail">Every user action tracked</span>
+      </div>
+      <div class="data-card">
+        <svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#1B3139" stroke-width="1.5"/><path d="M12 7v5l3 3" stroke="#1B3139" stroke-width="1.5" stroke-linecap="round"/></svg>
+        <span class="name">WorkbookCache</span>
+        <span class="table-name">in-memory per file_path</span>
+        <span class="detail">Single openpyxl open, cached grids</span>
+      </div>
+      <div class="data-card">
+        <svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M3 17l6-6 4 4 8-8" stroke="#1B3139" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span class="name">LLM Cache</span>
+        <span class="table-name">SHA256 → JSON (LRU 200)</span>
+        <span class="detail">1h TTL, content-addressed</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Governance strip -->
+  <div class="governance-strip">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M12 2L4 5v6c0 5.55 3.84 10.74 8 12 4.16-1.26 8-6.45 8-12V5l-8-3z" stroke="#fff" stroke-width="1.5"/><path d="M9 12l2 2 4-4" stroke="#fff" stroke-width="1.5"/></svg>
+    <span class="gov-item">OAuth Token Auth (50min refresh)</span>
+    <span style="opacity:0.4;">|</span>
+    <span class="gov-item">Unity Catalog Governance</span>
+    <span style="opacity:0.4;">|</span>
+    <span class="gov-item">Foundation Model API Proxy</span>
+    <span style="opacity:0.4;">|</span>
+    <span class="gov-item">Lakebase SSL/TLS</span>
+  </div>
+
+  <!-- flow arrow -->
+  <div class="flow-separator">
+    <span class="flow-label">Databricks SDK</span>
+    <div class="arrow"><svg width="16" height="16" viewBox="0 0 24 24"><path d="M12 4v16m0 0l-5-5m5 5l5-5" stroke="#FF3621" stroke-width="2.5" fill="none" stroke-linecap="round"/></svg></div>
+    <span class="flow-label">OAuth + REST</span>
+  </div>
+
+  <!-- ============================================ -->
+  <!-- PLATFORM HEADER                              -->
+  <!-- ============================================ -->
+  <div class="platform-header">Databricks Platform</div>
+
+  <!-- Platform services as layer -->
+  <div class="layer layer-4" style="border-color: #FF3621;">
+    <span class="layer-label" style="color:#FF3621; border-color:#FF3621;">Platform Services</span>
+    <div class="data-grid" style="grid-template-columns: repeat(4, 1fr);">
+      <div class="data-card" style="border-color:#FECDC8;">
+        <svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none"><ellipse cx="12" cy="7" rx="8" ry="3" stroke="#FF3621" stroke-width="1.5"/><path d="M4 7v10c0 1.66 3.58 3 8 3s8-1.34 8-3V7" stroke="#FF3621" stroke-width="1.5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" stroke="#FF3621" stroke-width="1.2"/></svg>
+        <span class="name" style="color:#FF3621;">Lakebase Autoscale</span>
+        <span class="table-name">PostgreSQL (asyncpg)</span>
+        <span class="detail">Persistent state, token refresh</span>
+      </div>
+      <div class="data-card" style="border-color:#FECDC8;">
+        <svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" stroke="#FF3621" stroke-width="1.5" stroke-linejoin="round"/></svg>
+        <span class="name" style="color:#FF3621;">Foundation Model API</span>
+        <span class="table-name">GPT-5.4 / Claude Sonnet 4.6</span>
+        <span class="detail">Governed LLM endpoints</span>
+      </div>
+      <div class="data-card" style="border-color:#FECDC8;">
+        <svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M3 3h18v4H3zM3 9h18v4H3zM3 15h18v4H3z" stroke="#FF3621" stroke-width="1.3"/></svg>
+        <span class="name" style="color:#FF3621;">Unity Catalog</span>
+        <span class="table-name">catalog.schema.table</span>
+        <span class="detail">Browse, match, load, govern</span>
+      </div>
+      <div class="data-card" style="border-color:#FECDC8;">
+        <svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M13 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V9z" stroke="#FF3621" stroke-width="1.5"/><path d="M13 2v7h7" stroke="#FF3621" stroke-width="1.5"/></svg>
+        <span class="name" style="color:#FF3621;">Volumes</span>
+        <span class="table-name">/Volumes/catalog/schema/</span>
+        <span class="detail">File storage, Parquet export</span>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- LEGEND -->
+<div class="legend">
+  <div class="legend-row">
+    <span class="legend-line"><span class="legend-swatch" style="background:#FFFFFF;border-color:#E0DCDA;"></span> Users</span>
+    <span class="legend-line"><span class="legend-swatch" style="background:#FFF0EE;border-color:#FF3621;"></span> Application</span>
+    <span class="legend-line"><span class="legend-swatch" style="background:#FFF0EE;border-color:#E8320B;"></span> Services</span>
+    <span class="legend-line"><span class="legend-swatch" style="background:#F9F7F4;border-color:#1B3139;"></span> Data</span>
+    <span class="legend-line"><span class="legend-swatch" style="background:#1B3139;"></span> Governance</span>
+    <span class="legend-line"><span class="legend-swatch" style="background:linear-gradient(135deg,#FF3621,#E8320B);"></span> Platform</span>
+    <span class="legend-line"><span class="legend-swatch" style="background:#E6F7F0;border-color:#00A972;"></span> Optimization</span>
+  </div>
+  <div class="legend-footer">
+    Exceliber v2 Architecture &nbsp;•&nbsp; Databricks Apps Deployment &nbsp;•&nbsp; React 19 + FastAPI + Foundation Model API + Lakebase Autoscale
+  </div>
+</div>
+
+</body>
+</html>

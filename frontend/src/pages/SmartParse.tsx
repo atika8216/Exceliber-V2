@@ -1,6 +1,6 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useAppStore } from '../stores/appStore';
-import { uploadFile, parseExcel, enhanceJob, exportParquet, undoEdit, normalizeJob, refineNormalization } from '../api/client';
+import { uploadFile, parseExcel, enhanceJob, exportParquet, undoEdit, normalizeJob, refineNormalization, getSettings } from '../api/client';
 import FileUploader from '../components/FileUploader';
 import SheetPreview from '../components/SheetPreview';
 import TableDetector from '../components/TableDetector';
@@ -12,6 +12,8 @@ import UndoToast from '../components/UndoToast';
 import LoadToTableDialog from '../components/LoadToTableDialog';
 import NormalizedPreview from '../components/NormalizedPreview';
 import IntelligenceTrace from '../components/IntelligenceTrace';
+import QAChatPanel from '../components/QAChatPanel';
+import BatchUpload from '../components/BatchUpload';
 import type { ProgressStep } from '../components/ProgressBar';
 import type { Job, UndoItem } from '../stores/appStore';
 
@@ -132,6 +134,17 @@ export default function SmartParse() {
   const [normalizePhase, setNormalizePhase] = useState<string>('');
   const [enriching, setEnriching] = useState(false);
   const [enrichError, setEnrichError] = useState<string | null>(null);
+  const [qaEnabled, setQaEnabled] = useState(false);
+  const [enterpriseMode, setEnterpriseMode] = useState(false);
+
+  useEffect(() => {
+    getSettings()
+      .then((r) => {
+        if (r.settings?.spreadsheet_qa) setQaEnabled(true);
+        if (r.settings?.enterprise_mode) setEnterpriseMode(true);
+      })
+      .catch(() => {});
+  }, []);
 
   const handleEnrich = useCallback(async () => {
     if (!currentJob) return;
@@ -271,7 +284,11 @@ export default function SmartParse() {
       {!currentJob && !showProgress && (
         <>
           <SetupPanel />
-          <FileUploader onUpload={handleUpload} isLoading={isLoading} />
+          {enterpriseMode ? (
+            <BatchUpload />
+          ) : (
+            <FileUploader onUpload={handleUpload} isLoading={isLoading} />
+          )}
         </>
       )}
 
@@ -582,6 +599,14 @@ export default function SmartParse() {
           sheetName={loadTarget.sheetName}
           sourceColumns={loadTarget.sourceColumns}
           onClose={() => setLoadTarget(null)}
+        />
+      )}
+      {qaEnabled && currentJob && currentJob.sheets.length > 0 && (
+        <QAChatPanel
+          jobId={currentJob.id}
+          sheetName={selectedSheet}
+          tableName={selectedTable?.region_id}
+          model={selectedModel}
         />
       )}
     </>

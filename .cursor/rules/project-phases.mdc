@@ -1,0 +1,74 @@
+---
+description: Exceliber project phases and sprint tracking
+globs: "**/*"
+alwaysApply: false
+---
+
+# Exceliber Project Phases
+
+## Current Phase: Phase 0 - Foundation
+
+## Phase Overview
+
+| Phase | Name | Sprints | Duration | Status |
+|-------|------|---------|----------|--------|
+| 0 | Foundation | 0-1 | 2 weeks | IN PROGRESS |
+| 1 | Core Upload & Detection | 2-4 | 3 weeks | Pending |
+| 2 | Schema Intelligence | 5-7 | 3 weeks | Pending |
+| 3 | Vibe Code Transforms | 8-10 | 3 weeks | Pending |
+| 4 | Multi-Source Connectors | 11-13 | 3 weeks | Pending |
+| 5 | Production Hardening | 14-16 | 3 weeks | Pending |
+| 6 | Advanced AI & Polish | 17-19 | 3 weeks | Pending |
+
+## Phase 0 Acceptance Criteria
+- [x] Git repo initialized
+- [x] Monorepo structure created
+- [x] Databricks Apps scaffolding (app.yaml, FastAPI, React)
+- [x] Cursor rules defined
+- [x] .gitignore configured
+- [x] DAB deployment config ready
+- [x] Design system tokens established
+
+## Phase 1 Acceptance Criteria
+- [ ] Drag-drop file upload working
+- [ ] Multi-sheet Excel parsing with openpyxl
+- [ ] Automatic table detection via GridGulp
+- [ ] LLM-powered region classification
+- [ ] Table preview UI with sheet navigation
+- [ ] Parquet export and download
+
+## Phase 2 Acceptance Criteria
+- [ ] Unity Catalog tree browser
+- [ ] LLM column matching with confidence scores
+- [ ] Drag-drop schema mapper
+- [ ] Data type coercion engine
+- [ ] AI cleansing suggestions
+- [ ] Write to Delta table
+- [ ] Databricks native Excel reader integration (spark.read.excel)
+
+## Phase 3 Acceptance Criteria
+- [ ] Monaco Editor with Python syntax
+- [ ] AI prompt -> Python code generation
+- [ ] Sandboxed server-side execution
+- [ ] Before/after data preview
+- [ ] Excel export and download
+
+## Phase 4 Acceptance Criteria
+- [ ] SharePoint connector (Microsoft Graph)
+- [ ] SFTP connector (Paramiko)
+- [ ] Databricks Volumes browser
+- [ ] Connection management CRUD
+
+## Phase 5 Acceptance Criteria
+- [ ] Audit logging
+- [ ] Batch file processing
+- [ ] Error handling and retry
+- [ ] Performance optimization
+- [ ] RBAC integration
+
+## Phase 6 Acceptance Criteria
+- [ ] LlamaSheets API integration
+- [ ] Auto-mapping learning
+- [ ] Scheduled ingestion
+- [ ] Analytics dashboard
+- [ ] Headless API

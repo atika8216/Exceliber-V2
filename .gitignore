@@ -1,0 +1,57 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.env
+*.egg-info/
+/dist/
+build/
+
+# Node
+node_modules/
+npm-debug.log*
+yarn-error.log*
+
+# Build outputs -- keep frontend/dist for deployment
+# frontend/dist/
+
+# IDE
+.idea/
+.vscode/
+.cursor/mcp.json
+*.swp
+*.swo
+
+# Databricks
+.databricks/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temp files
+*.tmp
+*.bak
+uploads/
+exports/
+
+# Local credentials & artifacts (NEVER commit)
+.env.local
+.databricks/
+
+# Test / dev artifacts at repo root
+test_upload.xlsx
+test1-*.png
+test2-*.png
+deployed-ws-export/
+testing_file/
+
+# Python caches
+.pytest_cache/
+.ruff_cache/
+
+# Cursor workspace state (keep rules + skills + agents, drop personal plans/mcp)
+.cursor/plans/
+.cursor/mcp.json

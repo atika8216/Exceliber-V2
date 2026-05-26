@@ -3,7 +3,8 @@ import {
   Settings, Database, Link2, Brain, HardDrive,
   RefreshCw, Loader2, Save,
   Zap, Eye, EyeOff, Plus, Trash2, Pencil, X,
-  Cloud, Server, ExternalLink,
+  Cloud, Server, ExternalLink, Layers, BarChart3,
+  ToggleLeft,
 } from 'lucide-react';
 import {
   getSettings,
@@ -19,17 +20,26 @@ import {
   createConnection,
   updateConnection,
   deleteConnection,
+  getFeatureAvailability,
   type WarehouseInfo,
   type Connection,
 } from '../api/client';
+import PatternLibrary from '../components/PatternLibrary';
+import BenchmarkDashboard from '../components/BenchmarkDashboard';
 
-type TabId = 'databricks' | 'connections' | 'models' | 'lakebase';
+type TabId = 'databricks' | 'connections' | 'models' | 'lakebase' | 'features' | 'patterns' | 'benchmarks';
 
-const tabs: { id: TabId; label: string; icon: typeof Settings }[] = [
+const baseTabs: { id: TabId; label: string; icon: typeof Settings }[] = [
   { id: 'databricks', label: 'Databricks Config', icon: Database },
   { id: 'connections', label: 'Source Connections', icon: Link2 },
   { id: 'models', label: 'AI Models', icon: Brain },
   { id: 'lakebase', label: 'Lakebase Status', icon: HardDrive },
+  { id: 'features', label: 'Feature Flags', icon: ToggleLeft },
+];
+
+const enterpriseTabs: { id: TabId; label: string; icon: typeof Settings }[] = [
+  { id: 'patterns', label: 'Pattern Library', icon: Layers },
+  { id: 'benchmarks', label: 'Benchmarks', icon: BarChart3 },
 ];
 
 function StatusIndicator({ ok, label }: { ok: boolean; label: string }) {
@@ -163,7 +173,7 @@ function DatabricksTab({
             type="text"
             value={settings['databricks.workspace_profile'] || ''}
             onChange={e => onChange('databricks.workspace_profile', e.target.value)}
-            placeholder="fevm-aan-demo"
+            placeholder="my-databricks-profile"
             className={inputUnderline}
             style={{ color: 'var(--color-on-surface)' }}
           />
@@ -855,16 +865,139 @@ function LakebaseTab() {
   );
 }
 
+// ────────────────────────────── Tab 5: Feature Flags ─────────────────────────
+interface FeatureFlag {
+  key: string;
+  label: string;
+  description: string;
+  badge?: 'BETA' | 'GA';
+  requiresBuild?: string;
+}
+
+const FEATURE_FLAGS: FeatureFlag[] = [
+  {
+    key: 'enterprise_mode',
+    label: 'Enterprise Mode',
+    description: 'Enables batch multi-file processing, pattern library, and benchmark dashboard.',
+  },
+  {
+    key: 'enhanced_detection_v2',
+    label: 'Enhanced Detection v2',
+    description: 'Use advanced cell features, chunking, and RRF retrieval for smarter table detection.',
+  },
+  {
+    key: 'spreadsheet_qa',
+    label: 'Spreadsheet Q&A',
+    description: 'Enable the AI-powered Q&A chat panel for asking questions about uploaded spreadsheets.',
+  },
+  {
+    key: 'document_intelligence_beta',
+    label: 'Document Intelligence (Beta)',
+    description: 'Extract a description, structured JSON, and form objects from Excel forms with embedded images, checkboxes, and controls. Writes to a Delta table ready for RAG and Knowledge Assistant. Beta — output schema may change.',
+    badge: 'BETA',
+    requiresBuild: 'doc_intel',
+  },
+];
+
+function FeatureFlagsTab({
+  settings, onChange, onSave, saving, availability,
+}: {
+  settings: Record<string, any>;
+  onChange: (key: string, val: any) => void;
+  onSave: () => void;
+  saving: boolean;
+  availability: Record<string, boolean>;
+}) {
+  return (
+    <div className="space-y-8">
+      <div>
+        <h3 className="text-lg font-semibold" style={{ color: 'var(--color-on-surface)' }}>Feature Flags</h3>
+        <p className="text-sm mt-1" style={{ color: 'var(--color-outline)' }}>
+          Toggle experimental and enterprise features. Changes take effect after saving.
+        </p>
+      </div>
+
+      <div className="space-y-4">
+        {FEATURE_FLAGS.map(flag => {
+          const buildAvailable = !flag.requiresBuild || availability[flag.requiresBuild] === true;
+          const disabled = !buildAvailable;
+          return (
+            <div
+              key={flag.key}
+              className="flex items-center justify-between rounded-xl p-5"
+              style={{ backgroundColor: 'var(--color-surface-lowest)', opacity: disabled ? 0.6 : 1 }}
+            >
+              <div className="flex-1 mr-4">
+                <div className="flex items-center gap-2">
+                  <p className="text-sm font-semibold" style={{ color: 'var(--color-on-surface)' }}>{flag.label}</p>
+                  {flag.badge && (
+                    <span
+                      className="text-[10px] font-bold px-1.5 py-0.5 rounded"
+                      style={{
+                        backgroundColor: flag.badge === 'BETA' ? 'var(--color-warning)' : 'var(--color-success)',
+                        color: 'white',
+                      }}
+                    >
+                      {flag.badge}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs mt-1" style={{ color: 'var(--color-outline)' }}>{flag.description}</p>
+                {disabled && (
+                  <p className="text-xs mt-1 italic" style={{ color: 'var(--color-danger)' }}>
+                    Not available in this deployment. Set the corresponding env var in app.yaml to enable.
+                  </p>
+                )}
+              </div>
+              <label className={`relative inline-flex items-center shrink-0 ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
+                <input
+                  type="checkbox"
+                  checked={!!settings[flag.key]}
+                  disabled={disabled}
+                  onChange={e => onChange(flag.key, e.target.checked)}
+                  className="sr-only peer"
+                />
+                <div
+                  className="w-11 h-6 rounded-full bg-[var(--color-surface-high)] peer-focus:ring-2 peer-focus:ring-[var(--color-indigo)] peer-focus:ring-offset-2
+                  peer-checked:bg-[var(--color-success)] peer-checked:after:translate-x-full peer-checked:after:border-white after:content-['']
+                  after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border after:rounded-full after:h-5 after:w-5 after:transition-all after:border-[var(--color-outline-variant)]"
+                />
+              </label>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="flex justify-end pt-2">
+        <button
+          type="button"
+          onClick={onSave}
+          disabled={saving}
+          className="flex items-center gap-2 px-5 py-2.5 text-sm font-medium rounded-lg disabled:opacity-50"
+          style={{ backgroundColor: 'var(--color-indigo)', color: 'white' }}
+        >
+          {saving ? <Spinner className="w-4 h-4" /> : <Save className="w-4 h-4" />}
+          Save Feature Flags
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ────────────────────────────── Main Admin Page ──────────────────────────────
 export default function Admin() {
   const [activeTab, setActiveTab] = useState<TabId>('databricks');
   const [settings, setSettings] = useState<Record<string, any>>({});
+  const [availability, setAvailability] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
+  const enterpriseMode = !!settings['enterprise_mode'];
+  const tabs = enterpriseMode ? [...baseTabs, ...enterpriseTabs] : baseTabs;
 
   useEffect(() => {
     getSettings().then(r => setSettings(r.settings)).catch(() => {}).finally(() => setLoading(false));
+    getFeatureAvailability().then(setAvailability).catch(() => {});
   }, []);
 
   const handleChange = (key: string, val: any) => {
@@ -960,6 +1093,17 @@ export default function Admin() {
           <ModelsTab settings={settings} onChange={handleChange} onSave={handleSave} saving={saving} />
         )}
         {activeTab === 'lakebase' && <LakebaseTab />}
+        {activeTab === 'features' && (
+          <FeatureFlagsTab
+            settings={settings}
+            onChange={handleChange}
+            onSave={handleSave}
+            saving={saving}
+            availability={availability}
+          />
+        )}
+        {activeTab === 'patterns' && enterpriseMode && <PatternLibrary />}
+        {activeTab === 'benchmarks' && enterpriseMode && <BenchmarkDashboard />}
       </div>
     </div>
   );

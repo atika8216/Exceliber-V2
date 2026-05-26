@@ -58,8 +58,31 @@ async def stream_activity(job_id: str):
     )
 
 
+def _sheet_fingerprint(sheet) -> str:
+    """Lightweight structural fingerprint for deduplication.
+
+    Uses col_count and bucketed row_count (±10%) so structurally
+    similar sheets with slightly different row counts still group together.
+    """
+    bucket = round(sheet.row_count / 50) * 50
+    return f"{bucket}:{sheet.col_count}"
+
+
+def _clone_tables_for_sheet(tables: list, target_sheet_name: str) -> list:
+    """Deep-clone detected tables, rewriting sheet_name."""
+    import copy
+    cloned = []
+    for t in tables:
+        ct = copy.deepcopy(t)
+        ct.sheet_name = target_sheet_name
+        cloned.append(ct)
+    return cloned
+
+
 @router.post("/{job_id}")
 async def parse_excel(job_id: str, use_ai: bool = True, model: str | None = None):
+    import time as _time
+
     jobs = get_job_store()
     if job_id not in jobs:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -70,33 +93,90 @@ async def parse_excel(job_id: str, use_ai: bool = True, model: str | None = None
         raise HTTPException(status_code=400, detail="No file associated with this job")
 
     effective_model = model or getattr(job, "selected_model", None) or DEFAULT_MODEL
+    t_start = _time.monotonic()
 
     wb_cache = WorkbookCache(file_path)
     try:
         wb_cache.open()
         job.status = JobStatus.PARSING
         activity_log.emit(job_id, "Parsing workbook sheets...")
+        t_parse = _time.monotonic()
         sheets = parse_workbook(file_path, wb_cache=wb_cache)
-        activity_log.emit(job_id, f"Found {len(sheets)} sheet(s)")
+        parse_ms = (_time.monotonic() - t_parse) * 1000
+        activity_log.emit(job_id, f"Found {len(sheets)} sheet(s) ({parse_ms:.0f}ms)")
 
         job.status = JobStatus.DETECTING
-        for sheet in sheets:
-            activity_log.emit(job_id, f"Detecting tables in '{sheet.name}' ({sheet.row_count}r x {sheet.col_count}c)")
-            detected = detect_tables(file_path, sheet.name, wb_cache=wb_cache)
-            sheet.tables = detected
-            activity_log.emit(job_id, f"Detected {len(detected)} table(s) in '{sheet.name}'", "detail")
+        t_detect = _time.monotonic()
+
+        # Structural dedup: group sheets by fingerprint, detect one per group
+        fingerprints: dict[str, list] = {}
+        for s in sheets:
+            fp = _sheet_fingerprint(s)
+            fingerprints.setdefault(fp, []).append(s)
+
+        has_dupes = any(len(group) > 1 for group in fingerprints.values())
+        if has_dupes:
+            for fp, group in fingerprints.items():
+                leader = group[0]
+                siblings = group[1:]
+                activity_log.emit(
+                    job_id,
+                    f"Detecting tables in '{leader.name}' ({leader.row_count}r x {leader.col_count}c)"
+                    + (f" — representative for {len(group)} similar sheet(s)" if siblings else ""),
+                )
+                detected = await asyncio.to_thread(detect_tables, file_path, leader.name, wb_cache)
+                leader.tables = detected
+                activity_log.emit(
+                    job_id,
+                    f"Detected {len(detected)} table(s) in '{leader.name}'",
+                    "detail",
+                )
+                for sib in siblings:
+                    sib.tables = _clone_tables_for_sheet(detected, sib.name)
+                    activity_log.emit(
+                        job_id,
+                        f"Cloned {len(sib.tables)} table(s) to '{sib.name}' (structural duplicate)",
+                        "detail",
+                    )
+        elif len(sheets) > 1:
+            async def _detect_for_sheet(s):
+                activity_log.emit(job_id, f"Detecting tables in '{s.name}' ({s.row_count}r x {s.col_count}c)")
+                detected = await asyncio.to_thread(detect_tables, file_path, s.name, wb_cache)
+                s.tables = detected
+                activity_log.emit(job_id, f"Detected {len(detected)} table(s) in '{s.name}'", "detail")
+            await asyncio.gather(*[_detect_for_sheet(s) for s in sheets])
+        else:
+            for sheet in sheets:
+                activity_log.emit(job_id, f"Detecting tables in '{sheet.name}' ({sheet.row_count}r x {sheet.col_count}c)")
+                detected = detect_tables(file_path, sheet.name, wb_cache=wb_cache)
+                sheet.tables = detected
+                activity_log.emit(job_id, f"Detected {len(detected)} table(s) in '{sheet.name}'", "detail")
+
+        detect_ms = (_time.monotonic() - t_detect) * 1000
+        total_det = sum(len(s.tables) for s in sheets)
+        activity_log.emit(job_id, f"Detection complete: {total_det} table(s) across {len(sheets)} sheet(s) ({detect_ms:.0f}ms)")
 
         if use_ai:
+            t_llm = _time.monotonic()
             activity_log.emit(job_id, "Starting LLM-powered table detection...")
-            await _run_llm_table_detection(file_path, sheets, effective_model, job_id, wb_cache=wb_cache)
+            dedup_groups = fingerprints if has_dupes else {}
+            await _run_llm_table_detection(
+                file_path, sheets, effective_model, job_id,
+                wb_cache=wb_cache, dedup_groups=dedup_groups,
+            )
+            llm_ms = (_time.monotonic() - t_llm) * 1000
             total_tables = sum(len(s.tables) for s in sheets)
-            activity_log.emit(job_id, f"AI table detection complete — {total_tables} table(s) across {len(sheets)} sheet(s)")
+            activity_log.emit(
+                job_id,
+                f"AI table detection complete — {total_tables} table(s) across {len(sheets)} sheet(s) ({llm_ms:.0f}ms)",
+            )
 
         job.sheets = sheets
         job.status = JobStatus.COMPLETED
         await job_store.save(job)
-        activity_log.emit(job_id, "Parsing complete")
-        logger.info(f"Job {job_id}: parsed {len(sheets)} sheets")
+        total_ms = (_time.monotonic() - t_start) * 1000
+        activity_log.emit(job_id, f"Parsing complete ({total_ms:.0f}ms total)")
+        logger.info("Job %s: parsed %d sheets in %.0fms", job_id, len(sheets), total_ms)
 
     except Exception as e:
         job.status = JobStatus.FAILED
@@ -112,16 +192,46 @@ async def parse_excel(job_id: str, use_ai: bool = True, model: str | None = None
 
 
 async def _run_llm_table_detection(
-    file_path: str, sheets: list, model: str, job_id: str = "", wb_cache: "WorkbookCache | None" = None,
+    file_path: str,
+    sheets: list,
+    model: str,
+    job_id: str = "",
+    wb_cache: "WorkbookCache | None" = None,
+    dedup_groups: dict[str, list] | None = None,
 ) -> None:
-    """Run LLM-based table detection for all sheets in parallel."""
+    """Run LLM-based table detection, skipping siblings in dedup groups."""
     sheets_with_tables = [s for s in sheets if s.tables]
     if not sheets_with_tables:
         return
 
-    activity_log.emit(job_id, f"Running LLM detection on {len(sheets_with_tables)} sheet(s) in parallel...")
-    tasks = [_detect_one_sheet(file_path, s, model, job_id, wb_cache=wb_cache) for s in sheets_with_tables]
+    sibling_names: set[str] = set()
+    if dedup_groups:
+        for group in dedup_groups.values():
+            if len(group) > 1:
+                for sib in group[1:]:
+                    sibling_names.add(sib.name)
+
+    leaders = [s for s in sheets_with_tables if s.name not in sibling_names]
+    activity_log.emit(
+        job_id,
+        f"Running LLM detection on {len(leaders)} unique sheet(s)"
+        + (f" (skipping {len(sibling_names)} structural duplicates)" if sibling_names else "")
+        + "...",
+    )
+    tasks = [_detect_one_sheet(file_path, s, model, job_id, wb_cache=wb_cache) for s in leaders]
     await asyncio.gather(*tasks, return_exceptions=True)
+
+    if dedup_groups:
+        for group in dedup_groups.values():
+            if len(group) > 1:
+                leader = group[0]
+                for sib in group[1:]:
+                    sib.tables = _clone_tables_for_sheet(leader.tables, sib.name)
+                    activity_log.emit(
+                        job_id,
+                        f"Cloned LLM results ({len(sib.tables)} table(s)) to '{sib.name}'",
+                        "detail",
+                    )
 
 
 async def _detect_one_sheet(
@@ -129,33 +239,91 @@ async def _detect_one_sheet(
 ) -> None:
     """Run LLM table detection for a single sheet (called in parallel)."""
     from server.llm import detect_table_boundaries, vision_detect_tables
-    from server.services.sheet_encoder import encode_sheet_compressed
+    from server.services.sheet_encoder import encode_sheet_auto
+    from server.services.complexity_scorer import score_sheet_complexity, extract_complexity_signals
+    from server.services.model_router import select_model, ModelDecision
+    from server.services.llm_cache import get_llm_cache
+    from server.services.cell_features import extract_cell_features_auto
+    from server.config import get_setting
 
     heuristic_tables = list(sheet.tables)
     llm_results: list[dict] = []
+    enhanced = get_setting("enhanced_detection_v2", False)
 
     try:
-        activity_log.emit(job_id, f"Encoding '{sheet.name}' for LLM analysis...", "detail")
-        features = extract_cell_features(file_path, sheet.name, wb_cache=wb_cache)
+        signals = extract_complexity_signals(
+            sheet.name, sheet.row_count, sheet.col_count, heuristic_tables,
+        )
+        complexity = score_sheet_complexity(
+            sheet.name, sheet.row_count, sheet.col_count, heuristic_tables, **signals,
+        )
+        decision, routed_model = select_model(complexity, user_model=model)
 
-        encoded = encode_sheet_compressed(file_path, sheet.name, cell_features=features)
-        if not encoded or "(empty)" in encoded[:50]:
-            encoded = encode_sheet(file_path, sheet.name, cell_features=features, wb_cache=wb_cache)
+        if decision == ModelDecision.SKIP:
+            activity_log.emit(job_id, f"Skipping LLM for '{sheet.name}' (trivial, complexity={complexity:.2f})", "detail")
+            for t in heuristic_tables:
+                t.detection_method = "heuristic"
+            sheet.tables = heuristic_tables
+            return
+
+        effective_model = routed_model or model
+        mode_label = "v2" if enhanced else "standard"
+        activity_log.emit(
+            job_id,
+            f"Encoding '{sheet.name}' for LLM ({decision}, complexity={complexity:.2f}, mode={mode_label})...",
+            "detail",
+        )
+        features = extract_cell_features_auto(file_path, sheet.name, wb_cache=wb_cache)
+        encoded, enc_mode = encode_sheet_auto(file_path, sheet.name, cell_features=features, wb_cache=wb_cache)
 
         if encoded and "No cell data" not in encoded:
-            activity_log.emit(job_id, f"Calling LLM for table boundaries in '{sheet.name}'...", "detail")
-            llm_results = await detect_table_boundaries(encoded, model=model, job_id=job_id)
-            activity_log.emit(job_id, f"LLM returned {len(llm_results)} region(s) for '{sheet.name}'", "detail")
+            cache = get_llm_cache()
+            cached = cache.get(encoded, effective_model, "detect_table_boundaries")
+            if cached is not None:
+                llm_results = cached
+                activity_log.emit(job_id, f"Cache hit for '{sheet.name}' ({len(llm_results)} region(s))", "detail")
+            else:
+                activity_log.emit(job_id, f"Calling LLM for table boundaries in '{sheet.name}'...", "detail")
+                llm_results = await detect_table_boundaries(encoded, model=effective_model, job_id=job_id)
+                cache.put(encoded, effective_model, llm_results, "detect_table_boundaries")
+                activity_log.emit(job_id, f"LLM returned {len(llm_results)} region(s) for '{sheet.name}'", "detail")
 
         if should_use_vision_for_sheet(file_path, sheet.name, encoded):
             try:
-                image_bytes = render_sheet_to_image(file_path, sheet.name)
+                image_bytes = render_sheet_to_image(file_path, sheet.name, wb_cache=wb_cache)
                 if image_bytes:
                     image_b64 = base64.b64encode(image_bytes).decode("ascii")
-                    activity_log.emit(job_id, f"Running vision detection on '{sheet.name}'...", "detail")
-                    vision_results = await vision_detect_tables(image_b64, sheet.name, model=model)
-                    if vision_results:
-                        llm_results = vision_results
+                    cache = get_llm_cache()
+                    vcached = cache.get(image_b64[:200], effective_model, "vision_detect_tables")
+                    if vcached is not None:
+                        llm_results = vcached
+                    else:
+                        activity_log.emit(job_id, f"Running vision detection on '{sheet.name}'...", "detail")
+                        vision_results = await vision_detect_tables(image_b64, sheet.name, model=effective_model)
+                        if vision_results:
+                            cache.put(image_b64[:200], effective_model, vision_results, "vision_detect_tables")
+                            if enhanced:
+                                from server.services.sheet_renderer import decode_vision_boundaries
+                                from server.services.sheet_encoder import _grid_from_cell_features
+                                grid, _, _ = _grid_from_cell_features(features)
+                                if grid:
+                                    import json as _json
+                                    boundary_tables = decode_vision_boundaries(
+                                        _json.dumps(vision_results), grid,
+                                    )
+                                    if boundary_tables:
+                                        activity_log.emit(
+                                            job_id,
+                                            f"Vision boundary decoding found {len(boundary_tables)} table(s) in '{sheet.name}'",
+                                            "detail",
+                                        )
+                                        llm_results = boundary_tables
+                                    else:
+                                        llm_results = vision_results
+                                else:
+                                    llm_results = vision_results
+                            else:
+                                llm_results = vision_results
             except Exception as ve:
                 logger.warning("Vision detection skipped: %s", ve)
 
@@ -163,10 +331,13 @@ async def _detect_one_sheet(
             heuristic_tables, llm_results, sheet.name
         )
 
+        detection_tag = "ai-refined-v2" if enhanced else "ai-refined"
         for tbl in sheet.tables:
+            if getattr(tbl, "detection_method", None) == "ai-refined":
+                tbl.detection_method = detection_tag
             hydrate_table_preview(file_path, tbl, wb_cache=wb_cache)
 
-        activity_log.emit(job_id, f"Merged: {len(sheet.tables)} table(s) in '{sheet.name}'")
+        activity_log.emit(job_id, f"Merged: {len(sheet.tables)} table(s) in '{sheet.name}' [{enc_mode}]")
     except Exception as e:
         logger.warning("LLM table detection failed for '%s', using heuristic: %s", sheet.name, e)
         activity_log.emit(job_id, f"LLM detection failed for '{sheet.name}', using heuristic", "error")
@@ -175,9 +346,13 @@ async def _detect_one_sheet(
         sheet.tables = heuristic_tables
 
 
+_MAX_ENHANCE_TABLES = 15
+
+
 @router.post("/{job_id}/enhance")
 async def enhance_job(job_id: str, model: str | None = None):
     """Run AI enrichments: workbook summary, semantic types, quality, naming."""
+    import time as _time
     import pandas as pd
 
     jobs = get_job_store()
@@ -198,9 +373,11 @@ async def enhance_job(job_id: str, model: str | None = None):
         suggest_cleansing,
     )
     from server.services.data_cleanser import analyze_data_quality, get_column_statistics
-    from server.services.excel_parser import get_cell_range_data
 
+    t_start = _time.monotonic()
+    wb_cache = WorkbookCache(file_path)
     try:
+        wb_cache.open()
         activity_log.emit(job_id, "Starting AI enrichment...")
         sheet_summaries = []
         all_tables_flat: list[tuple] = []
@@ -220,6 +397,17 @@ async def enhance_job(job_id: str, model: str | None = None):
                 if getattr(t, "classification", "table") == "table":
                     all_tables_flat.append((sheet, t))
 
+        # Cap tables to the top N by confidence to avoid excessive LLM calls
+        if len(all_tables_flat) > _MAX_ENHANCE_TABLES:
+            all_tables_flat.sort(key=lambda st: getattr(st[1], "confidence", 0), reverse=True)
+            skipped = len(all_tables_flat) - _MAX_ENHANCE_TABLES
+            all_tables_flat = all_tables_flat[:_MAX_ENHANCE_TABLES]
+            activity_log.emit(
+                job_id,
+                f"Capped to top {_MAX_ENHANCE_TABLES} tables by confidence (skipped {skipped})",
+                "detail",
+            )
+
         tables_payload = [
             {"region_id": t.region_id, "sheet_name": s.name, "location": t.location, "row_count": t.row_count, "col_count": t.col_count}
             for s, t in all_tables_flat
@@ -228,19 +416,43 @@ async def enhance_job(job_id: str, model: str | None = None):
         n_tables = len(all_tables_flat)
         activity_log.emit(job_id, f"Preparing {n_tables} table(s) for semantic analysis...")
 
+        t_prep = _time.monotonic()
         semantic_tasks = []
         cleansing_tasks = []
         table_dfs: dict[str, tuple] = {}
 
         for sheet, table in all_tables_flat:
-            columns = _build_column_info(file_path, sheet.name, table)
+            # Single read per table: build both column info and DataFrame
+            data = None
+            df = None
+
+            if table.preview_rows:
+                headers = list(table.preview_rows[0].keys())
+                columns = [
+                    {"column": h, "samples": [r.get(h) for r in table.preview_rows[:10]]}
+                    for h in headers
+                ]
+            else:
+                columns = []
+                try:
+                    data = get_cell_range_data(file_path, sheet.name, table.location, wb_cache=wb_cache)
+                    if data and len(data) > 1:
+                        raw_headers = [str(v) if v is not None else f"col_{i}" for i, v in enumerate(data[0])]
+                        columns = [
+                            {"column": h, "samples": [row[i] if i < len(row) else None for row in data[1:11]]}
+                            for i, h in enumerate(raw_headers)
+                        ]
+                except Exception:
+                    pass
+
             if columns:
                 semantic_tasks.append(infer_semantic_types(columns, model=effective_model, job_id=job_id))
             else:
                 semantic_tasks.append(_empty_coro())
 
             try:
-                data = get_cell_range_data(file_path, sheet.name, table.location)
+                if data is None:
+                    data = get_cell_range_data(file_path, sheet.name, table.location, wb_cache=wb_cache)
                 if data and len(data) > 1:
                     headers = _dedup_headers([str(v) if v is not None else f"col_{i}" for i, v in enumerate(data[0])])
                     df = pd.DataFrame(data[1:], columns=headers)
@@ -254,12 +466,13 @@ async def enhance_job(job_id: str, model: str | None = None):
                 logger.warning("Cleansing prep skipped for %s: %s", table.region_id, e)
                 cleansing_tasks.append(_empty_coro())
 
-        activity_log.emit(job_id, "Summarizing workbook structure (LLM)...")
+        prep_ms = (_time.monotonic() - t_prep) * 1000
+        total_llm = 2 + len(semantic_tasks) + len(cleansing_tasks)
+        activity_log.emit(job_id, f"Prep complete ({prep_ms:.0f}ms). Launching {total_llm} LLM call(s)...")
+
+        t_llm = _time.monotonic()
         summary_task = summarize_workbook(sheet_summaries, model=effective_model, job_id=job_id)
-        activity_log.emit(job_id, "Naming tables and finding relationships (LLM)...")
         naming_task = name_tables_and_relationships(tables_payload, model=effective_model, job_id=job_id)
-        activity_log.emit(job_id, f"Inferring semantic types for {n_tables} table(s) (LLM)...", "detail")
-        activity_log.emit(job_id, f"Suggesting data cleansing for {len(cleansing_tasks)} table(s) (LLM)...", "detail")
 
         results = await asyncio.gather(
             summary_task,
@@ -269,7 +482,10 @@ async def enhance_job(job_id: str, model: str | None = None):
             return_exceptions=True,
         )
 
-        activity_log.emit(job_id, "All LLM calls returned, processing results...")
+        llm_ms = (_time.monotonic() - t_llm) * 1000
+        activity_log.emit(job_id, f"All LLM calls returned ({llm_ms:.0f}ms), processing results...")
+
+        t_post = _time.monotonic()
         summary_res = results[0] if not isinstance(results[0], Exception) else {}
         naming_res = results[1] if not isinstance(results[1], Exception) else []
         n_meta = 2
@@ -327,9 +543,14 @@ async def enhance_job(job_id: str, model: str | None = None):
                 low = sum(1 for i in issues if i.get("severity") == "low")
                 table.quality_score = max(0.0, 1.0 - (high * 0.3 + med * 0.15 + low * 0.05))
 
+        post_ms = (_time.monotonic() - t_post) * 1000
+        total_ms = (_time.monotonic() - t_start) * 1000
         job.enhancement_status = "completed"
         await job_store.save(job)
-        activity_log.emit(job_id, "Enhancement complete — summary, types, quality, and relationships ready")
+        activity_log.emit(
+            job_id,
+            f"Enhancement complete ({total_ms:.0f}ms total: prep {prep_ms:.0f}ms, LLM {llm_ms:.0f}ms, post {post_ms:.0f}ms)",
+        )
         activity_log.emit(job_id, "done", "done")
 
     except Exception as e:
@@ -339,6 +560,8 @@ async def enhance_job(job_id: str, model: str | None = None):
         activity_log.emit(job_id, f"Enhancement failed: {e}", "error")
         activity_log.emit(job_id, "done", "done")
         raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        wb_cache.close()
 
     return job
 
@@ -708,3 +931,19 @@ async def get_sheet_preview_endpoint(job_id: str, sheet_name: str, max_rows: int
 
     preview = get_sheet_preview(file_path, sheet_name, max_rows=max_rows)
     return preview
+
+
+@router.get("/cache/stats")
+async def get_cache_stats():
+    """Return LLM response cache statistics for observability."""
+    from server.services.llm_cache import get_llm_cache
+    from server.services.model_router import get_routing_stats
+
+    cache = get_llm_cache()
+    return {
+        "data": {
+            "cache": cache.stats(),
+            "routing": get_routing_stats(),
+        },
+        "error": None,
+    }

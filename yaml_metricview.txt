@@ -1,0 +1,322 @@
+version: 1.1
+
+source: |-
+  SELECT
+    fact_sales_alloc_payment_promo.posting_date AS posting_date,
+    fact_sales_alloc_payment_promo.header_key AS header_key,
+    fact_sales_alloc_payment_promo.transaction_key AS transaction_key,
+    fact_sales_alloc_payment_promo.payment_key AS payment_key,
+    fact_sales_alloc_payment_promo.discount_key AS discount_key,
+    fact_sales_alloc_payment_promo.article_no AS article_code,
+    dim_subsection.category_code AS category_code,
+    fact_sales_alloc_payment_promo.company_code AS company_code,
+    customer_type_code AS customer_type_code,
+    mst_customer_type.customer_type_group_from_business_code AS customer_type_group_l00,
+    mst_customer_type.customer_level1_type AS customer_type_group_l01,
+    mst_article.article_description AS latest_article_description,
+    COALESCE(
+      mst_article_history.article_description,
+      mst_article_oldest.article_description
+    ) AS article_description,
+    fact_sales_alloc_payment_promo.brand_id AS brand_code,
+    fact_sales_alloc_payment_promo.flight_code AS flight_code,
+    vx_dim_flight_information_history_enrich.origin_city AS flight_origin_city,
+    vx_dim_flight_information_history_enrich.origin_country AS flight_origin_country,
+    vx_dim_flight_information_history_enrich.destination_city AS flight_destination_city,
+    vx_dim_flight_information_history_enrich.destination_country AS flight_destination_country,
+    mst_site.floor_type AS floor,
+    mst_nationality.national_level1_type AS nationality_l01,
+    mst_nationality.national_level5_location_airport_type AS nationality_l05,
+    mst_nationality.national_description AS nationality_description,
+    mst_site.purchasing_channel_type AS channel,
+    mst_site.purchasing_location_type AS location,
+    fact_sales_alloc_payment_promo.promotion_code AS promotion_code,
+    fact_sales_alloc_payment_promo.promotion_desc AS promotion_description,
+    mst_product.section_type AS category_group_l00,
+    fact_sales_alloc_payment_promo.site_code AS site_code,
+    fact_sales_alloc_payment_promo.unique_id AS unique_id,
+    mst_card_segment.card_group_type AS card_group_description,
+    fact_sales_alloc_payment_promo.agg_gross_amount AS gross_amount_hdr,
+    fact_sales_alloc_payment_promo.agg_net_amount AS net_amount_hdr,
+    fact_sales_alloc_payment_promo.agg_net_paid_amount AS net_amount_payment_key_hdr,
+    fact_sales_alloc_payment_promo.agg_qty AS article_quantity_hdr,
+    fact_sales_alloc_payment_promo.article_qty AS article_quantity_txn,
+    fact_sales_alloc_payment_promo.discount_amount AS discount_amount_disc,
+    fact_sales_alloc_payment_promo.discount_amount_txn AS discount_amount_txn,
+    fact_sales_alloc_payment_promo.net_amount_txn AS net_amount_txn,
+    fact_sales_alloc_payment_promo.gross_amount_txn AS gross_amount_txn,
+    fact_sales_alloc_payment_promo.net_paid_amount AS net_amount_payment_key,
+    fact_sales_alloc_payment_promo.revenue_type AS revenue_type,
+    fact_sales_alloc_payment_promo.revenue_type_group AS revenue_type_group,
+    fact_sales_alloc_payment_promo.transaction_sub_group AS transaction_sub_group,
+    fact_sales_alloc_payment_promo.pos_id AS pos_revenue_id
+  FROM
+    edpprod.t3_sales.fact_sales_alloc_payment_promo
+      LEFT JOIN edpprod.t2_mnf.mst_card_segment
+        ON fact_sales_alloc_payment_promo.member_type = mst_card_segment.card_type_code
+        AND mst_card_segment.is_current = 'Y'
+      LEFT JOIN edpprod.t2_sap.mst_article mst_article_history
+        ON fact_sales_alloc_payment_promo.article_no = mst_article_history.article_code
+        AND (
+          fact_sales_alloc_payment_promo.posting_date >= mst_article_history.effective_start_date
+          AND fact_sales_alloc_payment_promo.posting_date < mst_article_history.effective_end_date
+        )
+      LEFT JOIN edpprod.t2_sap.mst_article
+        ON fact_sales_alloc_payment_promo.article_no = mst_article.article_code
+        AND mst_article.is_current = 'Y'
+      LEFT JOIN (
+        SELECT DISTINCT
+          article_code,
+          article_description,
+          effective_start_date
+        FROM
+          edpprod.t2_sap.mst_article
+        QUALIFY
+          effective_start_date = MIN(effective_start_date) OVER (PARTITION BY article_code)
+      ) mst_article_oldest
+        ON fact_sales_alloc_payment_promo.article_no = mst_article_oldest.article_code
+      LEFT JOIN edpprod.t3_mastersp.dim_subsection
+        ON mst_article.material_group = dim_subsection.merchandise_code
+      LEFT JOIN edpprod.t3_mastersp.dim_section
+        ON dim_subsection.section_code = dim_section.section_code
+        AND dim_subsection.category_code = dim_section.category_code
+      LEFT JOIN edpprod.t3_mastersp.dim_category
+        ON dim_subsection.category_code = dim_category.category_code
+      LEFT JOIN edpprod.t2_mnf.mst_nationality
+        ON fact_sales_alloc_payment_promo.nation = mst_nationality.national_sap_code
+        AND mst_nationality.is_current = 'Y'
+      LEFT JOIN edpprod.t2_mnf.mst_customer_type
+        ON fact_sales_alloc_payment_promo.customer_type = mst_customer_type.customer_type_code
+        AND mst_nationality.national_level1_type = mst_customer_type.national
+        AND mst_customer_type.is_current = 'Y'
+      LEFT JOIN edpprod.t3_analytics.vx_dim_flight_information_history_enrich
+        ON fact_sales_alloc_payment_promo.flight_code
+          = vx_dim_flight_information_history_enrich.flight_code
+        AND fact_sales_alloc_payment_promo.posting_date
+          >= vx_dim_flight_information_history_enrich.start_date
+        AND fact_sales_alloc_payment_promo.posting_date
+          < vx_dim_flight_information_history_enrich.end_date
+        AND vx_dim_flight_information_history_enrich.valid_flag = 'Y'
+      LEFT JOIN edpprod.t2_mnf.mst_site
+        ON fact_sales_alloc_payment_promo.site_code = mst_site.site_code
+        AND fact_sales_alloc_payment_promo.company_code = mst_site.company_code
+        AND fact_sales_alloc_payment_promo.pickup_type = mst_site.pickup_type
+        AND fact_sales_alloc_payment_promo.source = mst_site.source_sap
+        AND mst_site.is_current = 'Y'
+      LEFT JOIN edpprod.t2_mnf.mst_product
+        ON mst_article.material_group = mst_product.class_id
+        AND mst_product.is_current = 'Y'
+  WHERE (
+    year(current_date()) - year(fact_sales_alloc_payment_promo.posting_date) <= 2
+    OR year(fact_sales_alloc_payment_promo.posting_date) = 2019
+  )
+  AND fact_sales_alloc_payment_promo.posting_date <> current_date()
+  AND fact_sales_alloc_payment_promo.pos_id IS NOT null
+  AND dim_subsection.category_code NOT IN ('398')
+  AND fact_sales_alloc_payment_promo.payment_key is not null
+
+dimensions:
+  - name: posting_date
+    expr: source.posting_date
+    display_name: Posting Date
+  - name: header_key
+    expr: source.header_key
+    display_name: Header Key
+  - name: transaction_key
+    expr: source.transaction_key
+    display_name: Transaction Key
+  - name: payment_key
+    expr: source.payment_key
+    display_name: Payment Key
+  - name: discount_key
+    expr: source.discount_key
+    display_name: Discount Key
+  - name: article_code
+    expr: source.article_code
+    display_name: Article Code
+  - name: article_description
+    expr: source.article_description
+    display_name: Article Description
+  - name: latest_article_description
+    expr: source.latest_article_description
+    display_name: Latest Article Description
+  - name: brand_code
+    expr: source.brand_code
+    display_name: Brand Code
+  - name: category_code
+    expr: source.category_code
+    display_name: Category Code
+  - name: category_group_l00
+    expr: source.category_group_l00
+    display_name: Category Group L00
+  - name: site_code
+    expr: source.site_code
+    display_name: Site Code
+  - name: location
+    expr: source.location
+    display_name: Location
+  - name: channel
+    expr: source.channel
+    display_name: Channel
+  - name: company_code
+    expr: source.company_code
+    display_name: Company Code
+  - name: floor
+    expr: source.floor
+    display_name: Floor
+  - name: nationality_description
+    expr: source.nationality_description
+    display_name: Nationality Description
+  - name: nationality_l01
+    expr: source.nationality_l01
+    display_name: Nationality L01
+  - name: nationality_l05
+    expr: source.nationality_l05
+    display_name: Nationality L05
+  - name: customer_type_code
+    expr: source.customer_type_code
+    display_name: Customer Type Code
+  - name: customer_type_group_l00
+    expr: source.customer_type_group_l00
+    display_name: Customer Type Group L00
+  - name: customer_type_group_l01
+    expr: source.customer_type_group_l01
+    display_name: Customer Type Group L01
+  - name: flight_code
+    expr: source.flight_code
+    display_name: Flight Code
+  - name: flight_destination_city
+    expr: source.flight_destination_city
+    display_name: Flight Destination City
+  - name: flight_destination_country
+    expr: source.flight_destination_country
+    display_name: Flight Destination Country
+  - name: flight_origin_city
+    expr: source.flight_origin_city
+    display_name: Flight Origin City
+  - name: flight_origin_country
+    expr: source.flight_origin_country
+    display_name: Flight Origin Country
+  - name: revenue_type
+    expr: source.revenue_type
+    display_name: Revenue Type
+  - name: revenue_type_group
+    expr: source.revenue_type_group
+    display_name: Revenue Type Group
+  - name: promotion_code
+    expr: source.promotion_code
+    display_name: Promotion Code
+  - name: promotion_description
+    expr: source.promotion_description
+    display_name: Promotion Description
+  - name: transaction_sub_group
+    expr: source.transaction_sub_group
+    display_name: Transaction Sub Group
+  - name: pos_revenue_id
+    expr: source.pos_revenue_id
+    display_name: Pos Revenue Id
+  - name: card_group_description
+    expr: source.card_group_description
+    display_name: Card Group Description
+  - name: unique_id
+    expr: source.unique_id
+    display_name: Unique Id
+
+measures:
+  - name: article_quantity
+    expr: SUM(source.article_quantity_txn)
+    display_name: Article Quantity
+  - name: header_key_positive
+    expr: COUNT(DISTINCT CASE WHEN gross_amount_txn > 0 THEN header_key END)
+    display_name: Header Key Positive
+  - name: header_key_negative
+    expr: COUNT(DISTINCT CASE WHEN gross_amount_txn < 0 THEN header_key END)
+    display_name: Header Key Negative
+  - name: number_of_invoice
+    expr: MEASURE(header_key_positive) - MEASURE(header_key_negative)
+    display_name: Number Of Invoice
+  - name: number_of_customer
+    expr: COUNT(DISTINCT source.unique_id)
+    display_name: Number Of Customer
+  - name: discount_key_txn
+    expr: COUNT(DISTINCT source.discount_key)
+    window:
+      - order: discount_key
+        semiadditive: last
+        range: all
+      - order: payment_key
+        semiadditive: last
+        range: all
+    display_name: Discount Key Txn
+  - name: discount_amount_disc
+    expr: SUM(source.discount_amount_disc)
+    window:
+      - order: payment_key
+        semiadditive: last
+        range: all
+    display_name: Discount Amount Disc
+  - name: discount_amount_txn
+    expr: SUM(source.discount_amount_disc)
+    window:
+      - order: payment_key
+        semiadditive: last
+        range: all
+      - order: discount_key
+        semiadditive: last
+        range: all
+    display_name: Discount Amount Txn
+  - name: discount_amount_ptn
+    expr: CASE WHEN MEASURE(discount_key_txn) > 1 THEN MEASURE(discount_amount_disc)/MEASURE(discount_amount_txn)
+      ELSE 1 END
+    display_name: Discount Amount Ptn
+  - name: payment_key_txn
+    expr: COUNT(DISTINCT source.payment_key)
+    window:
+      - order: payment_key
+        semiadditive: last
+        range: all
+      - order: discount_key
+        semiadditive: last
+        range: all
+    display_name: Payment Key Txn
+  - name: payment_amount_pmt
+    expr: SUM(source.net_amount_payment_key)
+    display_name: Payment Amount Pmt
+  - name: payment_amount_hdr
+    expr: SUM(source.net_amount_payment_key)
+    window:
+      - order: payment_key
+        semiadditive: last
+        range: all
+      - order: discount_key
+        semiadditive: last
+        range: all
+      - order: transaction_key
+        semiadditive: last
+        range: all
+    display_name: Payment Amount Hdr
+  - name: payment_amount_ptn
+    expr: CASE WHEN MEASURE(payment_key_txn) > 1 THEN MEASURE(payment_amount_pmt)/MEASURE(payment_amount_hdr)
+      ELSE 1 END
+    display_name: Payment Amount Ptn
+  - name: max_gross_amount_txn
+    expr: MAX(source.gross_amount_txn)
+    display_name: Max Gross Amount Txn
+  - name: max_net_amount_txn
+    expr: MAX(source.net_amount_txn)
+    display_name: Max Net Amount Txn
+  - name: gross_amount
+    expr: |-
+      MEASURE(max_gross_amount_txn)*
+      MEASURE(discount_amount_ptn)*
+      MEASURE(payment_amount_ptn)
+    display_name: Gross Amount
+  - name: net_amount
+    expr: |-
+      MEASURE(max_net_amount_txn)*
+      MEASURE(discount_amount_ptn)*
+      MEASURE(payment_amount_ptn)
+    display_name: Net Amount
+  - name: discount_amount
+    expr: MEASURE(gross_amount) - MEASURE(net_amount)
+    display_name: Discount Amount

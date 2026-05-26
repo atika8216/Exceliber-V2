@@ -302,15 +302,21 @@ def extract_cell_features_light(
     sheet_name: str,
     max_rows: int = 500,
     max_cols: int = 50,
+    wb_cache: "WorkbookCache | None" = None,
 ) -> list[dict]:
     """Fast extraction of only structural features: bold, border, merge, bg_color."""
-    wb = openpyxl.load_workbook(file_path, read_only=False, data_only=True)
-    ws = wb[sheet_name]
+    if wb_cache:
+        ws = wb_cache.get_sheet(sheet_name)
+        wb = None
+    else:
+        wb = openpyxl.load_workbook(file_path, read_only=False, data_only=True)
+        ws = wb[sheet_name]
 
     total_rows = ws.max_row or 0
     total_cols = ws.max_column or 0
     if total_rows == 0 or total_cols == 0:
-        wb.close()
+        if wb is not None:
+            wb.close()
         return []
 
     row_limit = min(max_rows, total_rows)
@@ -329,9 +335,11 @@ def extract_cell_features_light(
                 merge_range_map[(r, c)] = range_str
 
     features: list[dict] = []
-    for row_idx in range(1, row_limit + 1):
-        for col_idx in range(1, col_limit + 1):
-            cell = ws.cell(row=row_idx, column=col_idx)
+    rows = list(ws.iter_rows(min_row=1, max_row=row_limit, min_col=1, max_col=col_limit))
+    for row in rows:
+        for cell in row:
+            row_idx = cell.row
+            col_idx = cell.column
             value = cell.value
             nf = cell.number_format
             cell_val_str = _cell_value_str(value, max_len=50)
@@ -353,5 +361,23 @@ def extract_cell_features_light(
                 }
             )
 
-    wb.close()
+    if wb is not None:
+        wb.close()
     return features
+
+
+def extract_cell_features_auto(
+    file_path: str,
+    sheet_name: str,
+    max_rows: int = 200,
+    max_cols: int = 50,
+    wb_cache: "WorkbookCache | None" = None,
+) -> list[dict]:
+    """Toggle-aware feature extraction: v2 (40+ features) when enhanced_detection_v2 is ON, else v1."""
+    from server.config import get_setting
+
+    if get_setting("enhanced_detection_v2", False):
+        from lib.excel.cell_features import extract_cell_features_v2
+        logger.debug("Using enhanced cell features v2 for '%s'", sheet_name)
+        return extract_cell_features_v2(file_path, sheet_name, max_rows, max_cols, wb_cache)
+    return extract_cell_features(file_path, sheet_name, max_rows, max_cols, wb_cache)

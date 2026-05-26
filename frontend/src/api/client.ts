@@ -225,7 +225,13 @@ export async function listWarehouses() {
   return request<{ warehouses: WarehouseInfo[] }>('/catalog/warehouses');
 }
 
-export async function suggestTarget(jobId: string, regionId: string, catalogs: string[]) {
+export async function suggestTarget(
+  jobId: string,
+  regionId: string,
+  catalogs: string[],
+  sheetName?: string,
+  columns?: string[],
+) {
   return request<{
     catalog: string;
     schema: string;
@@ -233,7 +239,13 @@ export async function suggestTarget(jobId: string, regionId: string, catalogs: s
     reasoning: string;
   }>('/catalog/suggest-target', {
     method: 'POST',
-    body: JSON.stringify({ job_id: jobId, region_id: regionId, catalogs }),
+    body: JSON.stringify({
+      job_id: jobId,
+      region_id: regionId,
+      catalogs,
+      sheet_name: sheetName,
+      columns,
+    }),
   });
 }
 
@@ -555,6 +567,199 @@ export async function testSourceConnection(type: string, config: Record<string, 
     method: 'POST',
     body: JSON.stringify({ type, config }),
   });
+}
+
+// ── Spreadsheet Q&A API ─────────────────────────────────────────────────────
+
+export interface QAEvidenceCell {
+  sheet: string;
+  row: number;
+  col: number;
+  value: string;
+  cell_ref: string;
+}
+
+export interface QAToolTraceEntry {
+  turn: number;
+  tool_name: string;
+  args: Record<string, any>;
+  result_summary: string;
+  duration_ms: number;
+}
+
+export interface QAResponse {
+  answer: string;
+  explanation: string;
+  confidence: number;
+  evidence_cells: QAEvidenceCell[];
+  tool_trace: QAToolTraceEntry[];
+  verified: boolean;
+}
+
+export interface QAStreamEvent {
+  ts: number;
+  message: string;
+  level: string;
+}
+
+export async function askQuestion(
+  jobId: string,
+  question: string,
+  sheetName?: string,
+  tableName?: string,
+  model?: string,
+): Promise<QAResponse> {
+  return request<QAResponse>(`/qa/${jobId}/ask`, {
+    method: 'POST',
+    body: JSON.stringify({
+      question,
+      sheet_name: sheetName ?? null,
+      table_name: tableName ?? null,
+      model: model ?? null,
+    }),
+  });
+}
+
+export function subscribeQAStream(
+  jobId: string,
+  onEvent: (event: QAStreamEvent) => void,
+): EventSource {
+  const es = new EventSource(`${BASE_URL}/qa/${jobId}/stream`);
+  es.onmessage = (msg) => {
+    try {
+      const data = JSON.parse(msg.data) as QAStreamEvent;
+      onEvent(data);
+    } catch {
+      // ignore unparseable keepalive lines
+    }
+  };
+  return es;
+}
+
+// ── Batch Processing API ────────────────────────────────────────────────────
+
+export interface BatchJobData {
+  id: string;
+  user_email: string | null;
+  status: string;
+  file_count: number;
+  completed_count: number;
+  failed_count: number;
+  template_id: string | null;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface BatchFileData {
+  id: string;
+  batch_id: string;
+  file_path: string | null;
+  file_name: string | null;
+  status: string;
+  job_id: string | null;
+  fingerprint: string | null;
+  pattern_id: string | null;
+  error_detail: string | null;
+  row_count: number | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface PatternData {
+  id: string;
+  fingerprint: string;
+  name: string | null;
+  description: string | null;
+  version: number;
+  transform_code: string | null;
+  expected_columns: string[] | null;
+  confidence: number;
+  use_count: number;
+  success_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BenchmarkResultData {
+  id: string;
+  run_id: string;
+  timestamp: string | null;
+  template_name: string | null;
+  detection_f1: number | null;
+  normalization_accuracy: number | null;
+  data_loss_score: number | null;
+  aggregate_score: number | null;
+  details: Record<string, unknown> | null;
+}
+
+export async function createBatch(files: File[], templateId?: string): Promise<{ data: BatchJobData }> {
+  const formData = new FormData();
+  files.forEach((f) => formData.append('files', f));
+  if (templateId) formData.append('template_id', templateId);
+  const res = await fetch(`${BASE_URL}/batch/create${templateId ? `?template_id=${encodeURIComponent(templateId)}` : ''}`, {
+    method: 'POST',
+    body: formData,
+  });
+  if (!res.ok) {
+    const error = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(error.detail || 'Batch creation failed');
+  }
+  return res.json();
+}
+
+export async function getBatchStatus(batchId: string) {
+  return request<{ data: BatchJobData }>(`/batch/${batchId}/status`);
+}
+
+export async function getBatchFiles(batchId: string) {
+  return request<{ data: BatchFileData[] }>(`/batch/${batchId}/files`);
+}
+
+export async function retryBatchFile(batchId: string, fileId: string) {
+  return request<{ status: string }>(`/batch/${batchId}/retry/${fileId}`, { method: 'POST' });
+}
+
+export function subscribeBatchActivity(
+  batchId: string,
+  onEvent: (event: { ts: number; message: string; level: string }) => void,
+): EventSource {
+  const es = new EventSource(`${BASE_URL}/batch/${batchId}/activity`);
+  es.onmessage = (msg) => {
+    try {
+      onEvent(JSON.parse(msg.data));
+    } catch { /* ignore */ }
+  };
+  return es;
+}
+
+export async function listPatterns() {
+  return request<{ data: PatternData[] }>('/batch/patterns');
+}
+
+export async function savePattern(params: {
+  fingerprint: string;
+  name: string;
+  transform_code?: string;
+  expected_columns?: string;
+  description?: string;
+}) {
+  const qs = new URLSearchParams();
+  qs.set('fingerprint', params.fingerprint);
+  qs.set('name', params.name);
+  if (params.transform_code) qs.set('transform_code', params.transform_code);
+  if (params.expected_columns) qs.set('expected_columns', params.expected_columns);
+  if (params.description) qs.set('description', params.description);
+  return request<{ data: PatternData }>(`/batch/patterns?${qs}`, { method: 'POST' });
+}
+
+export async function getBenchmarkHistory(limit = 50) {
+  return request<{ data: BenchmarkResultData[] }>(`/batch/benchmarks?limit=${limit}`);
+}
+
+export async function runBenchmark() {
+  return request<{ data: Array<{ template_name: string; detection_f1: number; normalization_accuracy: number; data_loss_score: number; aggregate_score: number }> }>(
+    '/batch/benchmarks/run', { method: 'POST' },
+  );
 }
 
 // ────────────────────────────── Document Intelligence (BETA) ──────────────────

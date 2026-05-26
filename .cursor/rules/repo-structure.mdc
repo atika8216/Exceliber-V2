@@ -1,0 +1,67 @@
+---
+description: Exceliber monorepo structure conventions
+globs: "**/*"
+alwaysApply: true
+---
+
+# Exceliber Repo Structure
+
+## Monorepo Layout
+
+```
+exceliber/
+├── app.yaml              # Databricks Apps config (DO NOT rename)
+├── app.py                # FastAPI entry point (DO NOT rename)
+├── pyproject.toml        # Python deps managed by uv
+├── requirements.txt      # Pinned deps for Databricks Apps deployment
+├── databricks.yml        # DAB bundle config
+├── server/               # Python backend (FastAPI)
+│   ├── __init__.py
+│   ├── config.py         # Auth, env detection, workspace client
+│   ├── db.py             # Lakebase connection pool
+│   ├── llm.py            # Foundation Model API client
+│   ├── routes/           # API route modules (one per domain)
+│   ├── services/         # Business logic (parsing, detection, export)
+│   └── models/           # Pydantic models
+├── frontend/             # React app (Vite + TypeScript)
+│   ├── src/
+│   │   ├── components/   # Reusable UI components
+│   │   ├── pages/        # Route-level page components
+│   │   ├── hooks/        # Custom React hooks
+│   │   ├── stores/       # Zustand state stores
+│   │   └── api/          # API client functions
+│   └── dist/             # Built output (DO NOT gitignore - needed for deploy)
+├── tests/                # Python test suite
+└── docs/                 # Project documentation
+```
+
+## File Naming Conventions
+
+- Python: `snake_case.py` (e.g., `excel_parser.py`, `schema_matcher.py`)
+- TypeScript: `PascalCase.tsx` for components, `camelCase.ts` for utilities
+- Route files map 1:1 to API domains: `/api/upload`, `/api/parse`, `/api/export`
+- Service files map 1:1 to capabilities: one service per concern
+
+## Module Boundaries
+
+- `server/routes/` imports from `server/services/` and `server/models/`, never vice versa
+- `server/services/` imports from `server/models/` and `server/config.py`
+- `frontend/src/api/` is the only layer that calls backend endpoints
+- `frontend/src/stores/` manages all shared state via Zustand
+- Components never call API directly; they use hooks or stores
+
+## Import Ordering (Python)
+
+1. Standard library
+2. Third-party packages
+3. `server.config`, `server.db`, `server.llm`
+4. `server.services.*`
+5. `server.models.*`
+
+## Import Ordering (TypeScript)
+
+1. React / React DOM
+2. Third-party (zustand, react-router-dom, lucide-react)
+3. Local components
+4. Local hooks / stores / api
+5. Types / interfaces

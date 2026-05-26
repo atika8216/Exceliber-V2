@@ -179,4 +179,4 @@ def test_optional_project_xlsx_sample(sample_dir):
     wb.close()
     out = encode_sheet_compressed(path, name, cell_features=None, max_rows=200, max_cols=40)
     assert "# STRUCTURE" in out
-    assert "# INVERSE_INDEX" in out
+    assert "# HINTS" in out

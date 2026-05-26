@@ -1,0 +1,28 @@
+bundle:
+  name: exceliber
+
+variables:
+  workspace_profile:
+    description: Databricks CLI profile to deploy with
+    default: DEFAULT
+
+workspace:
+  profile: ${var.workspace_profile}
+
+resources:
+  apps:
+    exceliber-v2:
+      name: exceliber-v2
+      description: "AI-Powered Excel Intelligence Platform"
+      source_code_path: .
+
+targets:
+  dev:
+    mode: development
+    default: true
+
+  staging:
+    mode: development
+
+  production:
+    mode: production

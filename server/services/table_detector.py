@@ -21,40 +21,189 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+_DETECTOR_WEIGHTS = {
+    "gridgulp": 0.8,
+    "formatting-aware": 0.7,
+    "heuristic": 0.4,
+}
+
+_ENSEMBLE_IOU_THRESHOLD = 0.5
+_ENSEMBLE_INCLUSION_THRESHOLD = 0.3
+
+
+def _compute_table_iou(t1: DetectedTable, t2: DetectedTable) -> float:
+    """Compute IoU overlap between two DetectedTable regions."""
+    from openpyxl.utils import range_boundaries
+
+    if not t1.location or not t2.location:
+        return 0.0
+    try:
+        c1_min, r1_min, c1_max, r1_max = range_boundaries(t1.location)
+        c2_min, r2_min, c2_max, r2_max = range_boundaries(t2.location)
+    except Exception:
+        return 0.0
+
+    inter_r_min = max(r1_min, r2_min)
+    inter_c_min = max(c1_min, c2_min)
+    inter_r_max = min(r1_max, r2_max)
+    inter_c_max = min(c1_max, c2_max)
+
+    if inter_r_min > inter_r_max or inter_c_min > inter_c_max:
+        return 0.0
+
+    inter_area = (inter_r_max - inter_r_min + 1) * (inter_c_max - inter_c_min + 1)
+    area1 = (r1_max - r1_min + 1) * (c1_max - c1_min + 1)
+    area2 = (r2_max - r2_min + 1) * (c2_max - c2_min + 1)
+    union_area = area1 + area2 - inter_area
+    return inter_area / union_area if union_area > 0 else 0.0
+
+
+def _ensemble_merge(all_tables: list[tuple[DetectedTable, float]]) -> list[DetectedTable]:
+    """Merge results from multiple detectors using IoU-weighted voting.
+
+    Each tuple is (table, weight). Overlapping tables (IoU > threshold) are
+    merged, keeping the highest-weighted boundary. Non-overlapping tables are
+    included if their weighted confidence exceeds the inclusion threshold.
+    """
+    if not all_tables:
+        return []
+
+    all_tables.sort(key=lambda x: x[1] * (x[0].confidence or 0.5), reverse=True)
+
+    merged: list[DetectedTable] = []
+    used: set[int] = set()
+
+    for i, (t_i, w_i) in enumerate(all_tables):
+        if i in used:
+            continue
+
+        cluster = [(t_i, w_i)]
+        used.add(i)
+
+        for j in range(i + 1, len(all_tables)):
+            if j in used:
+                continue
+            t_j, w_j = all_tables[j]
+            if t_i.sheet_name != t_j.sheet_name:
+                continue
+            iou = _compute_table_iou(t_i, t_j)
+            if iou >= _ENSEMBLE_IOU_THRESHOLD:
+                cluster.append((t_j, w_j))
+                used.add(j)
+
+        best_t, best_w = max(cluster, key=lambda x: x[1] * (x[0].confidence or 0.5))
+        combined_conf = sum(w * (t.confidence or 0.5) for t, w in cluster) / sum(w for _, w in cluster)
+        best_t.confidence = min(1.0, combined_conf)
+
+        sources = set()
+        for t, _ in cluster:
+            dm = getattr(t, "detection_method", "unknown")
+            if dm:
+                sources.add(dm)
+        if len(sources) > 1:
+            best_t.detection_method = "ensemble:" + "+".join(sorted(sources))
+
+        if best_t.confidence >= _ENSEMBLE_INCLUSION_THRESHOLD:
+            merged.append(best_t)
+
+    return merged
+
+
+_GRIDGULP_CONFIDENCE_GATE = 0.85
+_MAX_TABLES_PER_SHEET = 20
+
+
 def detect_tables(
     file_path: str,
     sheet_name: str,
     wb_cache: "WorkbookCache | None" = None,
 ) -> list[DetectedTable]:
-    """Detect all table regions within a sheet using multiple strategies."""
-    tables: list[DetectedTable] = []
+    """Detect table regions with confidence-gated ensemble detection.
 
+    If GridGulp returns high-confidence results, skips the expensive
+    formatting-aware and heuristic detectors entirely. Otherwise falls
+    through to the full ensemble for robustness.
+    """
+    import time as _time
+
+    t0 = _time.monotonic()
+    all_results: list[tuple[DetectedTable, float]] = []
+    gg_tables: list[DetectedTable] = []
+
+    # GridGulp detector
     try:
-        tables = _detect_with_gridgulp(file_path, sheet_name, wb_cache)
-        if tables:
-            logger.info(f"GridGulp detected {len(tables)} tables in '{sheet_name}'")
+        t_gg = _time.monotonic()
+        gg_tables = _detect_with_gridgulp(file_path, sheet_name, wb_cache)
+        gg_ms = (_time.monotonic() - t_gg) * 1000
+        for t in gg_tables:
+            all_results.append((t, _DETECTOR_WEIGHTS["gridgulp"]))
+        if gg_tables:
+            avg_conf = sum(t.confidence for t in gg_tables) / len(gg_tables)
+            logger.info(
+                "GridGulp detected %d tables in '%s' (%.0fms, avg_conf=%.2f)",
+                len(gg_tables), sheet_name, gg_ms, avg_conf,
+            )
+
+            if avg_conf >= _GRIDGULP_CONFIDENCE_GATE:
+                tables = _deduplicate_tables(gg_tables)
+                if len(tables) > _MAX_TABLES_PER_SHEET:
+                    tables.sort(key=lambda t: t.confidence, reverse=True)
+                    tables = tables[:_MAX_TABLES_PER_SHEET]
+                logger.info(
+                    "High-confidence gate (%.2f >= %.2f): skipping ensemble for '%s' — %d table(s) in %.0fms",
+                    avg_conf, _GRIDGULP_CONFIDENCE_GATE, sheet_name,
+                    len(tables), (_time.monotonic() - t0) * 1000,
+                )
+                return tables
     except ImportError:
-        logger.warning("GridGulp not available, falling back to heuristic detection")
+        logger.debug("GridGulp not available")
     except Exception as e:
-        logger.warning(f"GridGulp detection failed: {e}, falling back to heuristic")
+        logger.warning("GridGulp detection failed: %s", e)
 
-    if not tables:
-        try:
-            from server.services.cell_features import extract_cell_features_light
+    # Formatting-aware detector (only reached when GridGulp is absent or low-confidence)
+    try:
+        from server.services.cell_features import extract_cell_features_light
 
-            light_features = extract_cell_features_light(file_path, sheet_name)
-            if light_features:
-                tables = _detect_formatting_aware(file_path, sheet_name, light_features, wb_cache)
-                if tables:
-                    logger.info(f"Formatting-aware detected {len(tables)} tables in '{sheet_name}'")
-        except Exception as e:
-            logger.warning(f"Formatting-aware detection failed: {e}")
+        t_fmt = _time.monotonic()
+        light_features = extract_cell_features_light(file_path, sheet_name, wb_cache=wb_cache)
+        if light_features:
+            fmt_tables = _detect_formatting_aware(file_path, sheet_name, light_features, wb_cache)
+            for t in fmt_tables:
+                all_results.append((t, _DETECTOR_WEIGHTS["formatting-aware"]))
+            if fmt_tables:
+                logger.info(
+                    "Formatting-aware detected %d tables in '%s' (%.0fms)",
+                    len(fmt_tables), sheet_name, (_time.monotonic() - t_fmt) * 1000,
+                )
+    except Exception as e:
+        logger.warning("Formatting-aware detection failed: %s", e)
 
-    if not tables:
-        tables = _detect_heuristic(file_path, sheet_name, wb_cache)
-        logger.info(f"Heuristic detected {len(tables)} tables in '{sheet_name}'")
+    # Heuristic detector (always runs as baseline)
+    try:
+        t_heur = _time.monotonic()
+        heur_tables = _detect_heuristic(file_path, sheet_name, wb_cache)
+        for t in heur_tables:
+            all_results.append((t, _DETECTOR_WEIGHTS["heuristic"]))
+        if heur_tables:
+            logger.info(
+                "Heuristic detected %d tables in '%s' (%.0fms)",
+                len(heur_tables), sheet_name, (_time.monotonic() - t_heur) * 1000,
+            )
+    except Exception as e:
+        logger.warning("Heuristic detection failed: %s", e)
 
+    if not all_results:
+        return []
+
+    tables = _ensemble_merge(all_results)
     tables = _deduplicate_tables(tables)
+
+    if len(tables) > _MAX_TABLES_PER_SHEET:
+        tables.sort(key=lambda t: t.confidence, reverse=True)
+        tables = tables[:_MAX_TABLES_PER_SHEET]
+
+    total_ms = (_time.monotonic() - t0) * 1000
+    logger.info("Ensemble merged to %d table(s) in '%s' (%.0fms total)", len(tables), sheet_name, total_ms)
     return tables
 
 
@@ -421,29 +570,68 @@ def _detect_formatting_aware(
     return tables
 
 
+_gridgulp_cache: dict[str, dict[str, list]] = {}
+_gridgulp_cache_lock = __import__("threading").Lock()
+
+
 def _detect_with_gridgulp(
     file_path: str,
     sheet_name: str,
     wb_cache: "WorkbookCache | None" = None,
 ) -> list[DetectedTable]:
-    """Use GridGulp for automatic table boundary detection."""
+    """Use GridGulp for automatic table boundary detection.
+
+    GridGulp returns a DetectionResult with .sheets -> .tables hierarchy.
+    We cache per file_path as a {sheet_name: [TableInfo...]} dict.
+    """
     from gridgulp import GridGulp
 
-    gg = GridGulp()
-    result = gg.detect_tables_sync(file_path)
+    with _gridgulp_cache_lock:
+        if file_path not in _gridgulp_cache:
+            gg = GridGulp()
+            detection_result = gg.detect_tables_sync(file_path)
+            sheet_map: dict[str, list] = {}
+            for sheet_result in getattr(detection_result, "sheets", []):
+                sn = getattr(sheet_result, "name", None) or ""
+                sheet_map[sn] = getattr(sheet_result, "tables", [])
+            _gridgulp_cache[file_path] = sheet_map
+
+        gg_tables = _gridgulp_cache[file_path].get(sheet_name, [])
 
     tables = []
-    for table_info in result:
+    for table_info in gg_tables:
         region_id = str(uuid.uuid4())[:8]
-        location = _format_location(table_info)
-        preview = _get_preview(file_path, sheet_name, table_info, wb_cache)
+        raw_range = getattr(table_info, "range", None)
+        if raw_range is not None and not isinstance(raw_range, str):
+            sr = getattr(raw_range, "start_row", 1)
+            sc = getattr(raw_range, "start_col", 1)
+            er = getattr(raw_range, "end_row", sr)
+            ec = getattr(raw_range, "end_col", sc)
+            location = f"{get_column_letter(sc + 1)}{sr + 1}:{get_column_letter(ec + 1)}{er + 1}"
+        elif isinstance(raw_range, str):
+            location = raw_range
+        else:
+            location = _format_location(table_info)
+        gg_conf = getattr(table_info, "confidence", None)
+        row_count = getattr(table_info, "row_count", 0) or getattr(table_info, "shape", [0, 0])[0]
+        col_count = getattr(table_info, "column_count", 0) or getattr(table_info, "col_count", 0)
+
+        preview: list[dict] = []
+        data_preview = getattr(table_info, "data_preview", None)
+        if data_preview:
+            for row_data in data_preview[:5]:
+                if isinstance(row_data, dict):
+                    preview.append(row_data)
+                elif isinstance(row_data, (list, tuple)):
+                    preview.append({f"col_{i}": str(v) if v is not None else "" for i, v in enumerate(row_data)})
 
         tables.append(DetectedTable(
             region_id=region_id,
             sheet_name=sheet_name,
-            location=location,
-            row_count=getattr(table_info, "row_count", 0),
-            col_count=getattr(table_info, "col_count", 0),
+            location=location if location else "",
+            row_count=row_count,
+            col_count=col_count,
+            confidence=float(gg_conf) if gg_conf is not None else 0.95,
             preview_rows=preview,
             detection_method="gridgulp",
         ))

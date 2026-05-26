@@ -149,6 +149,8 @@ export default function LoadToTableDialog({ jobId, regionId, tableName, sheetNam
         jobId,
         regionId,
         catalogs.map(c => c.name),
+        sheetName,
+        sourceColumns,
       );
       if (result.catalog) {
         await handleCatalogChange(result.catalog);
@@ -165,11 +167,12 @@ export default function LoadToTableDialog({ jobId, regionId, tableName, sheetNam
       if (result.reasoning) {
         setAiReasoning(result.reasoning);
       }
-    } catch {
-      setAiReasoning('AI suggestion failed. Please select manually.');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unknown error';
+      setAiReasoning(`AI suggestion failed: ${msg}. Please select manually.`);
     }
     setAiSuggesting(false);
-  }, [catalogs, jobId, regionId, handleCatalogChange, handleSchemaChange]);
+  }, [catalogs, jobId, regionId, sheetName, sourceColumns, handleCatalogChange, handleSchemaChange]);
 
   const targetTable = createNew ? newTableName : selectedTable;
   const canProceedToValidate = selectedCatalog && selectedSchema && targetTable && selectedWarehouse;

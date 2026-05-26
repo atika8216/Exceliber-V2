@@ -1,0 +1,49 @@
+---
+description: Databricks deployment conventions for Exceliber
+globs: "{app.yaml,app.py,databricks.yml,requirements.txt}"
+alwaysApply: false
+---
+
+# Exceliber Databricks Deployment
+
+## Target Environment
+- Profile: `<your-profile>` (set via `DATABRICKS_PROFILE` env var or `workspace_profile` bundle variable)
+- Platform: Databricks Apps (serverless)
+- Database: Lakebase (managed Postgres)
+- AI: Foundation Model API (GPT/Claude proxy endpoints)
+- Storage: Unity Catalog Volumes
+
+## app.yaml Rules
+- Command must start FastAPI via uvicorn on port 8000
+- All environment variables use `valueFrom` for Lakebase resources
+- Foundation Model endpoint name goes in `env` with plain `value`
+- Never hardcode workspace URLs or tokens
+
+## Deployment Checklist
+1. Build frontend: `cd frontend && npm run build`
+2. Export requirements: ensure requirements.txt is clean pip format
+3. Verify .gitignore excludes node_modules, .venv, __pycache__
+4. Create app: `databricks apps create exceliber -p <your-profile>`
+5. Sync code: `databricks sync . /Workspace/Users/<email>/exceliber -p <your-profile>`
+6. Deploy: `databricks apps deploy exceliber --source-code-path /Workspace/Users/<email>/exceliber -p <your-profile>`
+7. Add resources via UI: Lakebase DB, Foundation Model endpoint
+8. Redeploy to pick up new env vars
+
+## Environment Variables (Injected by Databricks Apps)
+- `DATABRICKS_APP_NAME` - present only when running in Databricks Apps
+- `DATABRICKS_HOST` - workspace hostname (no scheme, add https://)
+- `DATABRICKS_TOKEN` - service principal token
+- `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` - Lakebase connection
+
+## Local Development
+- Set `DATABRICKS_PROFILE=<your-profile>` for local auth
+- Backend: `uv run uvicorn app:app --reload --port 8000`
+- Frontend: `cd frontend && npm run dev` (proxies to :8000)
+
+## Key Technology Integration: Databricks Native Excel Reader
+- Databricks Runtime 17.1+ supports `spark.read.excel()` natively
+- Use for direct ingestion: `spark.read.option("headerRows", 1).excel(path)`
+- Supports multi-sheet via `dataAddress` option: `"Sheet1!A1:E10"`
+- Can list sheets: `.option("operation", "listSheets").load(path)`
+- Leverage for Phase 2 Delta table loading alongside AI detection
+- Reference: https://learn.microsoft.com/en-us/azure/databricks/query/formats/excel

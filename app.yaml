@@ -1,0 +1,30 @@
+command:
+  - "python"
+  - "-m"
+  - "uvicorn"
+  - "app:app"
+  - "--host"
+  - "0.0.0.0"
+  - "--port"
+  - "8000"
+
+env:
+  - name: PGSSLMODE
+    value: "require"
+  - name: SERVING_ENDPOINT
+    value: "databricks-claude-sonnet-4-6"
+  - name: LAKEBASE_PROJECT_ID
+    value: "exceliber-v2"
+  - name: LAKEBASE_BRANCH
+    value: "production"
+  # PGHOST, PGUSER, PGDATABASE, PGPORT, and ENDPOINT_NAME are injected by
+  # the Lakebase resource binding configured in the Databricks Apps UI.
+  # See .cursor/rules/databricks-deploy.mdc for details.
+
+user_api_scopes:
+  - sql
+  - sql.warehouses
+  - catalog.catalogs:read
+  - catalog.schemas:read
+  - catalog.tables:read
+  - catalog.connections

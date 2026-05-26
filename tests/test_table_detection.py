@@ -164,7 +164,7 @@ def test_detect_tables_chain_skips_gridgulp_uses_formatting(monkeypatch, bordere
     )
     tables = detect_tables(bordered_table_xlsx, "Data")
     assert tables
-    assert tables[0].detection_method == "formatting-aware"
+    assert "formatting-aware" in tables[0].detection_method
 
 
 def test_detect_tables_falls_through_to_heuristic(monkeypatch, weak_format_xlsx):
