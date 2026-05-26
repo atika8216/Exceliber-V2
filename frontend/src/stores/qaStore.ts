@@ -34,7 +34,7 @@ function uid(): string {
   return `qa-${Date.now()}-${++_nextId}`;
 }
 
-export const useQAStore = create<QAState>((set, get) => ({
+export const useQAStore = create<QAState>((set) => ({
   messages: [],
   isStreaming: false,
   streamEvents: [],

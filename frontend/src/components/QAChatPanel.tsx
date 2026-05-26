@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQAStore, type QAMessage } from '../stores/qaStore';
-import type { QAStreamEvent } from '../api/client';
 
 interface Props {
   jobId: string;
